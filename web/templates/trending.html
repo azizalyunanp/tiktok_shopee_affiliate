@@ -3,38 +3,81 @@
 {% block content %}
 <div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
   <div>
-    <div style="display:flex; align-items:center; gap:10px; margin-bottom:4px;">
-      <h2 style="margin:0;">🔥 Produk TikTok Sedang Booming & Trending</h2>
-      {% if has_session %}
-        <span class="badge" style="background:#dcfce7; color:#15803d; font-size:0.75rem;">✓ Sesi TikTok Terhubung</span>
+    <div style="display:flex; align-items:center; gap:10px; margin-bottom:4px; flex-wrap:wrap;">
+      <h2 style="margin:0;">🔥 Produk TikTok Sedang Booming (Live KaloData API)</h2>
+      {% if is_kalo %}
+        <span class="badge" style="background:#dcfce7; color:#15803d; font-size:0.75rem;">
+          ⚡ KaloData Real-Time API
+        </span>
+        <span class="badge" style="{% if credit_info.total_remain >= 0.20 %}background:#dbeafe; color:#1e40af;{% else %}background:#fee2e2; color:#991b1b;{% endif %} font-size:0.75rem;">
+          💳 Sisa Kredit: {{ credit_info.total_remain }}
+        </span>
       {% else %}
-        <span class="badge" style="background:#fef9c3; color:#854d0e; font-size:0.75rem;" title="Jalankan: python main.py tiktok-login untuk sinkronisasi live dari Affiliate Center">
-          ℹ️ Sesi Lokal · Ketik: python main.py tiktok-login
+        <span class="badge" style="background:#fee2e2; color:#991b1b; font-size:0.75rem;">
+          ⚠️ KaloData Belum Dikonfigurasi
         </span>
       {% endif %}
     </div>
     <p style="font-size:0.875rem; color:var(--text-muted); margin:0;">
-      Peringkat produk viral dengan volume penjualan dan interaksi tertinggi di TikTok Shop Indonesia.
+      Data ranking penjualan dan omset riil 100% langsung dari <strong>KaloData Open API</strong> (tanpa data demo).
     </p>
   </div>
+
+  <div style="display:flex; gap:6px; align-items:center;">
+    <a href="/trending?region={{ region }}&date_range={{ date_range }}&refresh=true" class="btn btn-secondary btn-sm" title="Paksa tarik data terbaru langsung dari KaloData API">
+      🔄 Refresh Live API
+    </a>
+  </div>
+</div>
+
+{% if error_msg %}
+<div class="card" style="margin-top:-8px; background:#fff1f2; border:1px solid #fecdd3; color:#9f1239; padding:14px 16px;">
+  <div style="font-weight:700; margin-bottom:4px; display:flex; align-items:center; gap:6px;">
+    <span>⚠️ Perhatian KaloData API:</span>
+  </div>
+  <div style="font-size:0.875rem; line-height:1.5;">
+    {{ error_msg }}
+  </div>
+  {% if is_kalo and credit_info.total_remain < 0.20 %}
+  <div style="font-size:0.825rem; margin-top:8px; padding-top:8px; border-top:1px dashed #fbcfe8; color:#831843;">
+    Sisa saldo akun KaloData Anda: <strong>{{ credit_info.total_remain }} kredit</strong> (Dibutuhkan: 0.20 kredit per panggilan ranking).<br>
+    Silakan lakukan top-up / recharge saldo kredit melalui <a href="https://www.kalodata.com/open-center/account" target="_blank" rel="noopener" style="font-weight:700; color:#9f1239; text-decoration:underline;">Dashboard KaloData Open Center</a>.
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+<!-- Filter Toolbar -->
+<div class="card" style="margin-top:-8px; padding:12px 16px;">
   <form method="get" action="/trending" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-    <select name="category" class="form-control" style="width:auto;" onchange="this.form.submit()">
-      <option value="all" {% if current_category == 'all' %}selected{% endif %}>Semua Kategori (Semua)</option>
-        {% for cat in categories %}
-          {% set count = get_category_count(cat.value) %}
-          <option value="{{ cat.value }}" {% if current_category == cat.value %}selected{% endif %}>
-            {{ cat.label }}{% if count > 0 %} ({{ count }} produk){% endif %}
-          </option>
-        {% endfor %}
+    <!-- Region Selector -->
+    <select name="region" class="form-control" style="width:auto;" onchange="this.form.submit()">
+      {% for reg in supported_regions %}
+        <option value="{{ reg.code }}" {% if region == reg.code %}selected{% endif %}>
+          {{ reg.label }}
+        </option>
+      {% endfor %}
     </select>
+
+    <!-- Date Range Selector -->
+    <select name="date_range" class="form-control" style="width:auto;" onchange="this.form.submit()">
+      {% for dr in date_ranges %}
+        <option value="{{ dr.value }}" {% if date_range == dr.value %}selected{% endif %}>
+          {{ dr.label }}
+        </option>
+      {% endfor %}
+    </select>
+
     <select name="per_page" class="form-control" style="width:auto;" onchange="this.form.submit()">
       <option value="10" {% if per_page == 10 %}selected{% endif %}>10 per hal</option>
-      <option value="20" {% if per_page == 20 %}selected{% endif %}>20 per hal</option>
-      <option value="30" {% if per_page == 30 %}selected{% endif %}>30 per hal</option>
+      <option value="15" {% if per_page == 15 %}selected{% endif %}>15 per hal</option>
+      <option value="25" {% if per_page == 25 %}selected{% endif %}>25 per hal</option>
     </select>
-    <input type="text" name="q" value="{{ q or '' }}" placeholder="Cari produk viral..." class="form-control" style="width:200px;">
+
+    <input type="text" name="q" value="{{ q or '' }}" placeholder="Cari nama produk / keyword..." class="form-control" style="width:200px;">
     <button type="submit" class="btn btn-secondary btn-sm">Cari</button>
-    {% if current_category != 'all' or q or page > 1 %}
+
+    {% if q or region != 'ID' or date_range != 'last7Day' or page > 1 %}
       <a href="/trending" class="btn btn-secondary btn-sm">Reset</a>
     {% endif %}
   </form>
@@ -46,12 +89,13 @@
       <thead>
         <tr>
           <th style="width:50px;">Rank</th>
+          <th style="width:60px;">Foto</th>
           <th>Nama Produk & Toko</th>
-          <th>Kategori</th>
+          <th>Estimasi Omset</th>
           <th>Tren Penjualan</th>
           <th>Harga</th>
           <th>Estimasi Terjual</th>
-          <th style="width:140px;">Aksi</th>
+          <th style="width:160px;">Aksi</th>
         </tr>
       </thead>
       <tbody>
@@ -63,14 +107,34 @@
             </span>
           </td>
           <td>
-            <div style="font-weight:600; color:var(--text);">
+            {% if item.image_urls and item.image_urls|length > 0 %}
+              <img src="{{ item.image_urls[0] }}" style="width:48px; height:48px; object-fit:cover; border-radius:6px; border:1px solid var(--border);" alt="{{ item.name }}" loading="lazy" onerror="this.onerror=null; this.style.display='none'; this.nextElementSibling.style.display='flex';">
+              <div style="display:none; width:48px; height:48px; border-radius:6px; background:#f1f5f9; align-items:center; justify-content:center; font-size:1.2rem; border:1px solid var(--border);">
+                📦
+              </div>
+            {% else %}
+              <div style="width:48px; height:48px; border-radius:6px; background:#f1f5f9; display:flex; align-items:center; justify-content:center; font-size:1.2rem; border:1px solid var(--border);">
+                📦
+              </div>
+            {% endif %}
+          </td>
+          <td>
+            <div style="font-weight:600; color:var(--text); line-height:1.3; margin-bottom:2px;">
               {{ item.name }}
             </div>
             <div style="font-size:0.75rem; color:var(--text-muted);">
-              Toko: {{ item.shop_name }}
+              Toko: {{ item.shop_name }} · ID: <code style="font-size:0.75rem;">{{ item.item_id }}</code>
             </div>
           </td>
-          <td><span class="badge" style="background:#e0e7ff; color:#3730a3;">{{ item.category }}</span></td>
+          <td>
+            {% if item.revenue_formatted %}
+              <span class="badge" style="background:#dbeafe; color:#1e40af; font-weight:700;">
+                {{ item.revenue_formatted }}
+              </span>
+            {% else %}
+              <span class="badge" style="background:#e0e7ff; color:#3730a3;">{{ item.category }}</span>
+            {% endif %}
+          </td>
           <td>
             <span style="color:#16a34a; font-weight:700; font-size:0.85rem;">
               🔥 {{ item.trend_score }}
@@ -81,7 +145,7 @@
           <td>
             <form hx-post="/trending/import" hx-target="#row-{{ item.item_id }}" hx-swap="outerHTML">
               <input type="hidden" name="item_json" value="{{ item|tojson|forceescape }}">
-              <button type="submit" class="btn btn-sm">
+              <button type="submit" class="btn btn-sm" title="Impor produk lengkap dengan galeri foto HD dan review pain-points pembeli">
                 + Impor Produk
               </button>
             </form>
@@ -89,9 +153,18 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="7" style="text-align:center; padding:32px; color:var(--text-muted);">
-            Belum ada katalog trending di kategori ini saat ini.<br>
-            <span style="font-size:0.825rem; margin-top:4px; display:inline-block;">Gunakan menu <strong>+ Tambah Produk</strong> untuk langsung scrape link produk TikTok Shop di kategori ini.</span>
+          <td colspan="8" style="text-align:center; padding:36px; color:var(--text-muted);">
+            {% if error_msg %}
+              <div style="font-size:1rem; font-weight:600; color:var(--text); margin-bottom:6px;">Tidak dapat memuat data ranking live KaloData</div>
+              <div style="font-size:0.85rem; max-width:500px; margin:0 auto;">
+                Data ranking memerlukan saldo kredit KaloData API aktif (0.20 kredit). Silakan isi ulang kredit di Kalodata Open Center atau gunakan tombol input manual di halaman Tambah Produk.
+              </div>
+            {% else %}
+              <div style="font-size:1rem; font-weight:600; color:var(--text); margin-bottom:6px;">Tidak ada produk trending ditemukan</div>
+              <div style="font-size:0.85rem;">
+                Coba sesuaikan filter region atau kata kunci pencarian.
+              </div>
+            {% endif %}
           </td>
         </tr>
         {% endfor %}
@@ -105,8 +178,8 @@
       Menampilkan <strong>{{ start_item }}</strong> - <strong>{{ end_item }}</strong> dari <strong>{{ total_count }}</strong> produk (Halaman {{ page }} dari {{ total_pages }})
     </div>
     <div style="display:flex; gap:4px; align-items:center;">
-      {% if has_prev %}
-        <a href="/trending?category={{ current_category }}&q={{ q or '' }}&per_page={{ per_page }}&page={{ prev_page }}" class="btn btn-secondary btn-sm">&laquo; Sebelumnya</a>
+      {% if has_prev %}.
+        <a href="/trending?region={{ region }}&date_range={{ date_range }}&q={{ q or '' }}&per_page={{ per_page }}&page={{ prev_page }}" class="btn btn-secondary btn-sm">&laquo; Sebelumnya</a>
       {% else %}
         <button class="btn btn-secondary btn-sm" disabled style="opacity:0.5; cursor:not-allowed;">&laquo; Sebelumnya</button>
       {% endif %}
@@ -114,15 +187,15 @@
       {% for p_num in range(1, total_pages + 1) %}
         {% if p_num == page %}
           <span class="btn btn-sm" style="background:var(--primary); color:white; pointer-events:none;">{{ p_num }}</span>
-        {% elif p_num <= 3 or p_num >= total_pages - 1 or (p_num >= page - 1 and p_num <= page + 1) %}
-          <a href="/trending?category={{ current_category }}&q={{ q or '' }}&per_page={{ per_page }}&page={{ p_num }}" class="btn btn-secondary btn-sm">{{ p_num }}</a>
+        {% elif p_num <= 3 or p_num >= total_pages - 1 or (p_num >= page - 1 and p_num <= page + 1) %}.
+          <a href="/trending?region={{ region }}&date_range={{ date_range }}&q={{ q or '' }}&per_page={{ per_page }}&page={{ p_num }}" class="btn btn-secondary btn-sm">{{ p_num }}</a>
         {% elif p_num == 4 and total_pages > 6 and page > 4 %}
           <span style="padding:0 4px; color:var(--text-muted);">...</span>
         {% endif %}
       {% endfor %}
 
       {% if has_next %}
-        <a href="/trending?category={{ current_category }}&q={{ q or '' }}&per_page={{ per_page }}&page={{ next_page }}" class="btn btn-secondary btn-sm">Berikutnya &raquo;</a>
+        <a href="/trending?region={{ region }}&date_range={{ date_range }}&q={{ q or '' }}&per_page={{ per_page }}&page={{ next_page }}" class="btn btn-secondary btn-sm">Berikutnya &raquo;</a>
       {% else %}
         <button class="btn btn-secondary btn-sm" disabled style="opacity:0.5; cursor:not-allowed;">Berikutnya &raquo;</button>
       {% endif %}

@@ -208,6 +208,60 @@ def cmd_tiktok_sync(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_kalodata_rank(args: argparse.Namespace) -> int:
+    import kalodata
+
+    if not kalodata.is_kalodata_configured():
+        print("KaloData API key belum dikonfigurasi.", file=sys.stderr)
+        return 1
+
+    try:
+        items, _, err = kalodata.fetch_trending_products(
+            region=args.region,
+            date_range=args.range,
+            keyword=args.q,
+            limit=args.limit,
+        )
+        if err:
+            print(f"Peringatan: {err}", file=sys.stderr)
+        if not items:
+            print("Tidak ada produk trending ditemukan.")
+            return 0
+
+        print(f"\n🔥 Top Trending TikTok Shop [{args.region.upper()}] ({args.range}):")
+        print(f"{'Rank':<5} | {'Product ID':<20} | {'Omset / Revenue':<16} | {'Terjual':<10} | {'Nama Produk'}")
+        print("-" * 90)
+        for it in items:
+            p_id = str(it["item_id"])
+            rev = it.get("trend_score", "-")
+            sold = f"{it.get('sold', 0):,}"
+            name = it["name"][:36] + ("..." if len(it["name"]) > 36 else "")
+            print(f"#{it['rank']:<4} | {p_id:<20} | {rev:<16} | {sold:<10} | {name}")
+        print("\nTip: Jalankan `python main.py kalodata-import <product_id>` untuk mengimpor produk lengkap.")
+        return 0
+    except Exception as e:
+        print(f"Gagal mengambil data Kalodata: {e}", file=sys.stderr)
+        return 2
+
+
+def cmd_kalodata_import(args: argparse.Namespace) -> int:
+    import kalodata
+
+    if not kalodata.is_kalodata_configured():
+        print("KaloData API key belum dikonfigurasi.", file=sys.stderr)
+        return 1
+
+    try:
+        print(f"Mengimpor produk #{args.product_id} dari KaloData (foto HD, ulasan & video viral)...")
+        prod_id = kalodata.import_kalodata_product(args.product_id, region=args.region)
+        print(f"✓ Berhasil mengimpor ke database lokal! Produk ID: #{prod_id}")
+        print(f"Ketik `python main.py show {prod_id}` untuk melihat detail produk.")
+        return 0
+    except Exception as e:
+        print(f"Gagal impor produk Kalodata: {e}", file=sys.stderr)
+        return 2
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     try:
         import uvicorn
@@ -309,6 +363,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_tt_sync.add_argument("--category", default="all", help="Kategori produk (default: all)")
     p_tt_sync.add_argument("--pages", type=int, default=1, help="Jumlah halaman yang ditarik")
     p_tt_sync.set_defaults(func=cmd_tiktok_sync)
+
+    # kalodata-rank
+    p_kalo_rank = subparsers.add_parser(
+        "kalodata-rank", help="Lihat ranking produk trending real-time dari KaloData Open API"
+    )
+    p_kalo_rank.add_argument("--region", default="ID", help="Kode negara (ID, US, MY, TH, VN, dll)")
+    p_kalo_range = p_kalo_rank.add_argument(
+        "--range", default="last7Day", choices=["last7Day", "last30Day"], help="Rentang waktu"
+    )
+    p_kalo_rank.add_argument("-q", help="Pencarian kata kunci")
+    p_kalo_rank.add_argument("--limit", type=int, default=10, help="Jumlah produk (default: 10)")
+    p_kalo_rank.set_defaults(func=cmd_kalodata_rank)
+
+    # kalodata-import
+    p_kalo_import = subparsers.add_parser(
+        "kalodata-import", help="Impor produk TikTok langsung dari KaloData beserta foto HD & review insights"
+    )
+    p_kalo_import.add_argument("product_id", help="Product ID TikTok dari KaloData")
+    p_kalo_import.add_argument("--region", default="ID", help="Kode negara produk (default: ID)")
+    p_kalo_import.set_defaults(func=cmd_kalodata_import)
 
     return parser
 

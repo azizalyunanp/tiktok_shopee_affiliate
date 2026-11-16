@@ -33,7 +33,10 @@ TRENDING_CATALOG_ID = [
         "shop_name": "Skintific Official Shop",
         "description": "Pelembab viral TikTok formulasi 5 jenis Ceramide untuk memperbaiki skin barrier, melembabkan seketika.",
         "url": "https://shop.tiktok.com/view/product/172948291001",
-        "image_urls": ["https://down-id.img.susercontent.com/file/id-11134207-7ras9-m4kabc1234"],
+        "image_urls": [
+            "https://images.unsplash.com/photo-1556228720-195a672e8a03?w=500&q=80",
+            "https://images.unsplash.com/photo-1608248597359-598d1a388b1b?w=500&q=80",
+        ],
     },
     {
         "item_id": "tt_id_02",
@@ -48,7 +51,10 @@ TRENDING_CATALOG_ID = [
         "shop_name": "Audio Sound Official",
         "description": "Earphone bluetooth viral bass super deep, latency rendah cocok gaming dan musik, baterai tahan 24 jam.",
         "url": "https://shop.tiktok.com/view/product/172948291002",
-        "image_urls": [],
+        "image_urls": [
+            "https://images.unsplash.com/photo-1590658268037-6bf12165a8df?w=500&q=80",
+            "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=500&q=80",
+        ],
     },
     {
         "item_id": "tt_id_03",
@@ -63,7 +69,9 @@ TRENDING_CATALOG_ID = [
         "shop_name": "OOTD Hijab Fashion",
         "description": "Kulot linen jatuh dan adem, pinggang karet elastis, cocok untuk kerja maupun hangout santai.",
         "url": "https://shop.tiktok.com/view/product/172948291003",
-        "image_urls": [],
+        "image_urls": [
+            "https://images.unsplash.com/photo-1584370848010-d7fe6bc767ec?w=500&q=80",
+        ],
     },
     {
         "item_id": "tt_id_04",
@@ -78,7 +86,9 @@ TRENDING_CATALOG_ID = [
         "shop_name": "Living Home Living",
         "description": "Botol minum stainless steel food grade SUS 304, tahan panas 12 jam dan dingin 24 jam dengan sedotan.",
         "url": "https://shop.tiktok.com/view/product/172948291004",
-        "image_urls": [],
+        "image_urls": [
+            "https://images.unsplash.com/photo-1517256064527-09c73fc73e38?w=500&q=80",
+        ],
     },
     {
         "item_id": "tt_id_05",
@@ -93,7 +103,9 @@ TRENDING_CATALOG_ID = [
         "shop_name": "Smart Houseware",
         "description": "Alat pres perekat bungkus snack makanan praktis dan kedap udara, baterai dapat diisi ulang USB.",
         "url": "https://shop.tiktok.com/view/product/172948291005",
-        "image_urls": [],
+        "image_urls": [
+            "https://images.unsplash.com/photo-1583947215259-38e31be8751f?w=500&q=80",
+        ],
     },
     {
         "item_id": "tt_id_06",
@@ -258,7 +270,10 @@ TRENDING_CATALOG_ID = [
         "shop_name": "HMNS Official Store",
         "description": "Parfum lokal paling viral di TikTok, kombinasi aroma floral manis segar Apple, Rose, Jasmine, dan Vanilla tahan hingga 12 jam.",
         "url": "https://shop.tiktok.com/view/product/172948291016",
-        "image_urls": [],
+        "image_urls": [
+            "https://images.unsplash.com/photo-1592945403244-b3fbafd7f539?w=500&q=80",
+            "https://images.unsplash.com/photo-1541643600914-78b084683601?w=500&q=80",
+        ],
     },
     {
         "item_id": "tt_id_17",
@@ -273,7 +288,9 @@ TRENDING_CATALOG_ID = [
         "shop_name": "Mykonos Official",
         "description": "Extrait de parfum konsentrat tinggi aroma warm spicy gourmand dan woody mewah, proyeksi kuat tahan seharian.",
         "url": "https://shop.tiktok.com/view/product/172948291017",
-        "image_urls": [],
+        "image_urls": [
+            "https://images.unsplash.com/photo-1523293182086-7651a899d37f?w=500&q=80",
+        ],
     },
     {
         "item_id": "tt_id_18",
@@ -288,7 +305,9 @@ TRENDING_CATALOG_ID = [
         "shop_name": "Onix Fragrance",
         "description": "Parfum pria dan unisex viral nuansa malam perkotaan mewah, wangi maskulin elegan khas anak Jaksel.",
         "url": "https://shop.tiktok.com/view/product/172948291018",
-        "image_urls": [],
+        "image_urls": [
+            "https://images.unsplash.com/photo-1615397349754-cfa2066a298e?w=500&q=80",
+        ],
     },
     {
         "item_id": "tt_id_19",
@@ -303,7 +322,9 @@ TRENDING_CATALOG_ID = [
         "shop_name": "Lilith & Eve Beauty",
         "description": "Eau de parfum dengan partikel glitter shimmer halus yang memberi efek kilau bercahaya di kulit plus wangi kopi vanilla misterius.",
         "url": "https://shop.tiktok.com/view/product/172948291019",
-        "image_urls": [],
+        "image_urls": [
+            "https://images.unsplash.com/photo-1588405748880-12d1d2a59f75?w=500&q=80",
+        ],
     },
     {
         "item_id": "tt_id_20",
@@ -318,7 +339,9 @@ TRENDING_CATALOG_ID = [
         "shop_name": "Kahf Men Official",
         "description": "Parfum pria wangi oud dan rempah hangat khas alam yang tahan lama, halal dan cocok untuk ibadah maupun aktivitas harian.",
         "url": "https://shop.tiktok.com/view/product/172948291020",
-        "image_urls": [],
+        "image_urls": [
+            "https://images.unsplash.com/photo-1594035910387-fea47794261f?w=500&q=80",
+        ],
     },
     {
         "item_id": "tt_id_21",
@@ -552,7 +575,12 @@ def is_tiktok_url(url: str) -> bool:
     try:
         parsed = urlparse(url)
         hostname = (parsed.hostname or "").lower()
-        return "tiktok.com" in hostname
+        return (
+            "tiktok.com" in hostname
+            or "tokopedia.com" in hostname
+            or "vt.tokopedia.com" in hostname
+            or "shop-id.tokopedia.com" in hostname
+        )
     except Exception:
         return False
 
@@ -560,12 +588,13 @@ def is_tiktok_url(url: str) -> bool:
 def parse_tiktok_url(url: str) -> str:
     parsed = urlparse(url)
     path = parsed.path
+    hostname = (parsed.hostname or "").lower()
 
-    # Format 1: vt.tiktok.com/<short_code>
-    if "vt.tiktok.com" in (parsed.hostname or ""):
-        code = path.strip("/").split("/")[0]
-        if code:
-            return code
+    # Format 1: vt.tiktok.com/<short_code> atau vt.tokopedia.com/t/<short_code>
+    if "vt.tiktok.com" in hostname or "vt.tokopedia.com" in hostname:
+        parts = [p for p in path.strip("/").split("/") if p and p != "t"]
+        if parts:
+            return parts[-1]
 
     # Format 2: /view/product/<product_id>
     m = re.search(r"/view/product/(\w+)", path)
@@ -585,54 +614,140 @@ def parse_tiktok_url(url: str) -> str:
 
 
 def scrape_tiktok_product(url: str, headless: bool = True) -> ProductData:
-    logger.info("Membuka halaman TikTok: %s", url)
+    logger.info("Membuka halaman TikTok/Tokopedia: %s", url)
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=headless,
-            args=["--disable-blink-features=AutomationControlled"],
-        )
-        context = browser.new_context(
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-            locale="id-ID",
-            timezone_id="Asia/Jakarta",
-        )
-        page = context.new_page()
+    name = ""
+    og_desc = ""
+    image_urls: list[str] = []
+    final_url = url
+    price: int | None = None
+    price_before: int | None = None
+    sold: int | None = None
+    rating: float | None = None
+    shop_name: str | None = None
 
+    # Cara 1: HTTP request langsung dengan redirect (cepat, dapat metadata & seluruh galeri gambar)
+    try:
+        import html
+        import urllib.parse
+        import httpx
+
+        with httpx.Client(follow_redirects=True, timeout=15.0) as client:
+            resp = client.get(
+                url,
+                headers={
+                    "User-Agent": (
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                        "AppleWebKit/537.36 (KHTML, like Gecko) "
+                        "Chrome/124.0.0.0 Safari/537.36"
+                    )
+                },
+            )
+            final_url = str(resp.url)
+            raw_html = resp.text
+
+            # Parse og_info dari URL query jika ada
+            parsed_loc = urllib.parse.urlparse(final_url)
+            qs = urllib.parse.parse_qs(parsed_loc.query)
+            if "og_info" in qs:
+                try:
+                    og_info = json.loads(qs["og_info"][0])
+                    if og_info.get("title") and not name:
+                        name = og_info["title"]
+                    if og_info.get("image"):
+                        raw_img = og_info["image"].replace(r"\/", "/")
+                        if raw_img not in image_urls:
+                            image_urls.append(raw_img)
+                except Exception:
+                    pass
+
+            # Ambil semua foto produk HD (800:800) dari HTML
+            raw_matches = re.findall(
+                r'https://[^\s\"\'<>]*(?:ibyteimg\.com|byteoversea\.com)/[^\s\"\'<>]+',
+                raw_html,
+            )
+            for m in raw_matches:
+                clean = html.unescape(m).replace(r"\/", "/").replace("\\u002F", "/")
+                clean = clean.split('\\"')[0].split('"')[0].split("'")[0]
+                if "800:800" in clean:
+                    if clean not in image_urls:
+                        image_urls.append(clean)
+
+            # Ekstrak nama jika belum ada
+            if not name:
+                m_title = re.search(r'<title>(.*?)</title>', raw_html, re.IGNORECASE)
+                if m_title:
+                    name = html.unescape(m_title.group(1))
+
+            # Ekstrak toko jika ada
+            m_shop = re.search(r'Sold by\s+([^<\\\"\n\']+)', raw_html)
+            if m_shop:
+                shop_name = m_shop.group(1).strip()
+    except Exception as e:
+        logger.debug("HTTP pass error: %s", e)
+
+    # Cara 2: Playwright Chromium jika belum dapat nama atau gambar
+    if not name or not image_urls:
         try:
-            page.goto(url, wait_until="domcontentloaded", timeout=25000)
-            page.wait_for_timeout(2500)
+            with sync_playwright() as p:
+                browser = p.chromium.launch(
+                    headless=headless,
+                    args=["--disable-blink-features=AutomationControlled"],
+                )
+                context_kwargs: dict[str, Any] = {
+                    "user_agent": (
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                        "AppleWebKit/537.36 (KHTML, like Gecko) "
+                        "Chrome/124.0.0.0 Safari/537.36"
+                    ),
+                    "locale": "id-ID",
+                    "timezone_id": "Asia/Jakarta",
+                }
+                if SESSION_FILE.exists() and SESSION_FILE.stat().st_size > 10:
+                    context_kwargs["storage_state"] = str(SESSION_FILE)
+
+                context = browser.new_context(**context_kwargs)
+                page = context.new_page()
+
+                page.goto(url, wait_until="networkidle", timeout=30000)
+                page.wait_for_timeout(2000)
+
+                title_page = page.title() or ""
+                if "Security Check" not in title_page and "Bot" not in title_page:
+                    final_url = page.url
+                    og_title = page.evaluate("() => document.querySelector('meta[property=\"og:title\"]')?.content") or ""
+                    og_desc = page.evaluate("() => document.querySelector('meta[property=\"og:description\"]')?.content") or ""
+                    og_image = page.evaluate("() => document.querySelector('meta[property=\"og:image\"]')?.content") or ""
+
+                    if og_title:
+                        name = og_title
+
+                    page_imgs = page.evaluate("""() => {
+                        const imgs = Array.from(document.querySelectorAll('img'))
+                            .map(i => i.src)
+                            .filter(s => s && s.includes('ibyteimg.com') && (s.includes('800:800') || s.includes('resize') || s.includes('origin')));
+                        return Array.from(new Set(imgs));
+                    }""")
+                    for im in page_imgs:
+                        if im not in image_urls:
+                            image_urls.append(im)
+
+                    if og_image and og_image not in image_urls:
+                        image_urls.insert(0, og_image)
+
+                browser.close()
         except Exception as e:
-            logger.warning("Timeout/error saat memuat halaman TikTok: %s", e)
+            logger.warning("Playwright pass: %s", e)
 
-        final_url = page.url
-        og_title = page.evaluate("() => document.querySelector('meta[property=\"og:title\"]')?.content") or ""
-        og_desc = page.evaluate("() => document.querySelector('meta[property=\"og:description\"]')?.content") or ""
-        og_image = page.evaluate("() => document.querySelector('meta[property=\"og:image\"]')?.content") or ""
-        doc_title = page.title() or ""
-
-        name = og_title or doc_title
-        # Bersihkan suffix umum TikTok seperti " | TikTok Shop"
-        name = re.sub(r"\s*\|\s*TikTok.*$", "", name, flags=re.IGNORECASE).strip()
-
-        # Ekstrak data rehidrasi jika tersedia
-        rehydration_data = {}
-        try:
-            raw_json = page.evaluate("() => document.querySelector('#__UNIVERSAL_DATA_FOR_REHYDRATION__')?.textContent")
-            if raw_json:
-                rehydration_data = json.loads(raw_json)
-        except Exception:
-            pass
-
-        browser.close()
+    name = re.sub(r"\s*\|\s*TikTok.*$", "", name, flags=re.IGNORECASE).strip()
+    name = re.sub(r"\s*-\s*Shop\s*\|\s*Tokopedia.*$", "", name, flags=re.IGNORECASE).strip()
 
     if not name:
         raise ScrapeError(
-            "Tidak dapat mengekstrak data dari URL TikTok. Masukkan produk secara manual lewat 'add-manual'."
+            "Tidak dapat mengekstrak data dari URL TikTok/Tokopedia. Masukkan produk secara manual lewat 'add-manual'."
         )
 
-    item_id = parse_tiktok_url(url)
-    image_urls = [og_image] if og_image else []
+    item_id = parse_tiktok_url(final_url) or parse_tiktok_url(url)
 
     return ProductData(
         source="tiktok",
@@ -640,9 +755,15 @@ def scrape_tiktok_product(url: str, headless: bool = True) -> ProductData:
         shop_id="tiktok",
         item_id=item_id,
         url=final_url,
+        price=price,
+        price_before=price_before,
+        sold=sold,
+        rating=rating,
         description=og_desc or None,
+        shop_name=shop_name,
         image_urls=image_urls,
     )
+
 
 
 TIKTOK_SHOP_ALL_CATEGORIES: list[dict[str, str]] = [
@@ -682,21 +803,40 @@ def login_tiktok_affiliate(
 ) -> bool:
     target = Path(session_path) if session_path else SESSION_FILE
     print("\n" + "=" * 60)
-    print("🔥 LOGIN TIKTOK SHOP AFFILIATE CENTER")
+    print("🔥 LOGIN TIKTOK SHOP AFFILIATE")
     print("=" * 60)
-    print("Jendela browser Chromium akan terbuka.")
-    print("1. Silakan login ke akun TikTok / Affiliate Center Anda.")
-    print("2. Selesaikan scan QR atau verifikasi SMS/OTP.")
-    print(f"3. Sesi login akan disimpan otomatis di '{target.name}'.")
-    print("=" * 60 + "\n")
+    print("Pilih opsi login yang sesuai dengan akun Anda:")
+    print("1. Akun TikTok Biasa / Creator (Scan QR / Nomor HP di tiktok.com)")
+    print("2. TikTok Shop Creator Center (affiliate.tiktok.com)")
+    print("3. TikTok Shop Seller / Affiliate Indonesia (Tokopedia Seller)")
+    print("=" * 60)
 
-    login_url = "https://affiliate.tiktok.com/connection/login"
+    try:
+        choice = input("Pilih [1/2/3] (default 1): ").strip()
+    except Exception:
+        choice = "1"
+
+    if choice == "2":
+        login_url = "https://affiliate.tiktok.com/connection/login"
+    elif choice == "3":
+        login_url = "https://seller-id.tokopedia.com/account/login"
+    else:
+        login_url = "https://www.tiktok.com/login"
+
+    print(f"\nMembuka: {login_url}")
+    print("1. Silakan login (scan QR dari aplikasi TikTok atau nomor HP).")
+    print(f"2. Sesi login akan disimpan otomatis di '{target.name}'.")
+    print("-" * 60)
 
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(
                 headless=False,
-                args=["--disable-blink-features=AutomationControlled"],
+                args=[
+                    "--disable-blink-features=AutomationControlled",
+                    "--no-sandbox",
+                    "--disable-setuid-sandbox",
+                ],
             )
             context = browser.new_context(
                 user_agent=(
@@ -705,12 +845,16 @@ def login_tiktok_affiliate(
                     "Chrome/124.0.0.0 Safari/537.36"
                 ),
                 locale="id-ID",
+                viewport={"width": 1280, "height": 800},
             )
             page = context.new_page()
-            page.goto(login_url, wait_until="domcontentloaded")
+            try:
+                page.goto(login_url, wait_until="domcontentloaded", timeout=45000)
+            except Exception as nav_err:
+                logger.warning("Navigasi: %s", nav_err)
 
             print("Menunggu login Anda selesai...")
-            print("Tekan ENTER di terminal ini jika Anda sudah berhasil masuk ke dashboard...")
+            print(">>> Tekan ENTER di terminal ini jika Anda sudah berhasil login <<<")
 
             # Tunggu input pengguna atau timeout
             import select
@@ -723,7 +867,7 @@ def login_tiktok_affiliate(
             context.storage_state(path=str(target))
             browser.close()
 
-        print(f"✓ Sesi berhasil disimpan ke {target.resolve()}")
+        print(f"\n✓ Sesi login berhasil disimpan ke {target.resolve()}")
         return True
     except Exception as e:
         logger.error("Gagal login TikTok Affiliate: %s", e)
@@ -823,55 +967,62 @@ def import_trending_product(item: dict[str, Any], db_path: Path | str | None = N
         ).fetchone()
 
         if existing:
-            return int(existing["id"])
-
-        cursor = conn.execute(
-            """
-            INSERT INTO products (
-                source, shop_id, item_id, url, name, price, price_before,
-                sold, rating, description, shop_name, affiliate_url,
-                status, scraped_at
-            )
-            VALUES ('tiktok', 'tiktok', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)
-            """,
-            (
-                item_id,
-                item.get("url"),
-                name,
-                item.get("price"),
-                item.get("price_before"),
-                item.get("sold"),
-                item.get("rating"),
-                item.get("description"),
-                item.get("shop_name"),
-                item.get("url"),
-                scraped_at,
-            ),
-        )
-        product_id = int(cursor.lastrowid)
-
-        # Initialize checklist
-        for step in ["clips", "voiceover", "edited", "uploaded"]:
-            conn.execute(
+            product_id = int(existing["id"])
+        else:
+            cursor = conn.execute(
                 """
-                INSERT OR IGNORE INTO checklist (product_id, step, done, updated_at)
-                VALUES (?, ?, 0, ?)
+                INSERT INTO products (
+                    source, shop_id, item_id, url, name, price, price_before,
+                    sold, rating, description, shop_name, affiliate_url,
+                    status, scraped_at
+                )
+                VALUES ('tiktok', 'tiktok', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)
                 """,
-                (product_id, step, scraped_at),
+                (
+                    item_id,
+                    item.get("url"),
+                    name,
+                    item.get("price"),
+                    item.get("price_before"),
+                    item.get("sold"),
+                    item.get("rating"),
+                    item.get("description"),
+                    item.get("shop_name"),
+                    item.get("url"),
+                    scraped_at,
+                ),
             )
+            product_id = int(cursor.lastrowid)
 
-    # Unduh gambar jika ada URL gambar
-    img_urls = item.get("image_urls") or []
-    if img_urls:
-        saved = download_images(product_id, img_urls, limit=config.MAX_IMAGES)
-        with db_session(db_path) as conn:
-            for idx, pth in enumerate(saved, start=1):
+            # Initialize checklist
+            for step in ["clips", "voiceover", "edited", "uploaded"]:
                 conn.execute(
                     """
-                    INSERT OR REPLACE INTO images (product_id, position, remote_url, local_path)
-                    VALUES (?, ?, ?, ?)
+                    INSERT OR IGNORE INTO checklist (product_id, step, done, updated_at)
+                    VALUES (?, ?, 0, ?)
                     """,
-                    (product_id, idx, img_urls[idx - 1] if idx - 1 < len(img_urls) else None, str(pth)),
+                    (product_id, step, scraped_at),
                 )
+
+    # Unduh gambar jika ada URL gambar dan belum ada di tabel images
+    img_urls = item.get("image_urls") or []
+    if img_urls:
+        with db_session(db_path) as conn:
+            existing_imgs = conn.execute(
+                "SELECT count(*) as cnt FROM images WHERE product_id = ?", (product_id,)
+            ).fetchone()
+            already_has_images = existing_imgs["cnt"] > 0 if existing_imgs else False
+
+        if not already_has_images:
+            saved = download_images(product_id, img_urls, limit=config.MAX_IMAGES)
+            with db_session(db_path) as conn:
+                for idx, pth in enumerate(saved, start=1):
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO images (product_id, position, remote_url, local_path)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (product_id, idx, img_urls[idx - 1] if idx - 1 < len(img_urls) else None, str(pth)),
+                    )
 
     return product_id

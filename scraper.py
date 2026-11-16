@@ -250,11 +250,12 @@ def scrape_and_save(
                 INSERT INTO products (
                     source, shop_id, item_id, url, name, price, price_before,
                     sold, rating, rating_count, description, shop_name,
-                    status, scraped_at
+                    affiliate_url, status, scraped_at
                 )
-                VALUES ('shopee', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)
                 """,
                 (
+                    prod_data.source,
                     shop_id,
                     item_id,
                     url,
@@ -266,6 +267,7 @@ def scrape_and_save(
                     prod_data.rating_count,
                     prod_data.description,
                     prod_data.shop_name,
+                    url if prod_data.source == "tiktok" else None,
                     scraped_at,
                 ),
             )

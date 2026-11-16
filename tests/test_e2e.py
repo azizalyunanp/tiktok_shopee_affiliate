@@ -13,7 +13,7 @@ import db
 @pytest.fixture(scope="module")
 def live_server(tmp_path_factory):
     temp_dir = tmp_path_factory.mktemp("e2e_data")
-    db_file = temp_dir / "e2e.db"
+    db_file = temp_dir / "app.db"
     images_dir = temp_dir / "images"
     exports_dir = temp_dir / "exports"
 
@@ -25,6 +25,36 @@ def live_server(tmp_path_factory):
     config.IMAGES_DIR = images_dir
     config.EXPORTS_DIR = exports_dir
     db.init_db(db_file)
+
+    # Pre-populate kalodata_cache to keep E2E tests hermetic and offline
+    import time
+    import json
+    sample_items = [
+        {
+            "rank": 1,
+            "item_id": "1734952346944177689",
+            "product_id": "1734952346944177689",
+            "name": "POCO X8 Pro Series Official",
+            "price": 6999000,
+            "sold": 2831,
+            "revenue": 19722514904.71,
+            "revenue_formatted": "Rp 19.7 M",
+            "trend_score": "Rp 19.7 M (7day)",
+            "shop_name": "Xiaomi Official Store",
+            "category": "Gadget",
+            "image_urls": [],
+            "source": "kalodata",
+            "url": "https://shop.tiktok.com/view/product/1734952346944177689",
+        }
+    ]
+    with db.db_session(db_file) as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO kalodata_cache (cache_key, response_json, created_at)
+            VALUES (?, ?, ?)
+            """,
+            ("rank:ID:last7Day:::1:15:revenue:False", json.dumps({"items": sample_items, "total_count": 1}), int(time.time())),
+        )
 
     server_process = subprocess.Popen(
         [
@@ -113,10 +143,12 @@ def test_e2e_full_journey(live_server):
         assert page.locator("td:has-text('Sepatu Sneakers Sport E2E')").is_visible()
         assert page.locator("td:has-text('250,000')").is_visible()
 
-        # 11. Buka Halaman Trending & Impor Produk Viral
+        # 11. Buka Halaman Trending Live KaloData & Impor Produk
         page.click("text=🔥 Produk Trending")
         page.wait_for_url(f"{live_server}/trending")
         assert page.locator("h2:has-text('Produk TikTok Sedang Booming')").is_visible()
+        assert page.locator("text=⚡ KaloData Real-Time API").is_visible()
+        assert page.locator("td:has-text('POCO X8 Pro Series Official')").is_visible()
 
         # Klik tombol '+ Impor Produk' pada item pertama
         page.locator("button:has-text('+ Impor Produk')").first.click()
@@ -126,6 +158,12 @@ def test_e2e_full_journey(live_server):
         page.click("a:has-text('Buka Produk')")
         page.wait_for_url("**/products/*")
         assert page.locator(".badge-new").first.is_visible()
+
+        # 12. Uji Filter Region & Date Range di KaloData Live
+        page.click("text=🔥 Produk Trending")
+        page.wait_for_url(f"{live_server}/trending")
+        assert page.locator("select[name='region']").is_visible()
+        assert page.locator("select[name='date_range']").is_visible()
 
         browser.close()
 

@@ -60,19 +60,36 @@ def index(request: Request, status: str | None = None, q: str | None = None) -> 
 @app.get("/trending", response_class=HTMLResponse)
 def trending_products(
     request: Request,
+    region: str = "ID",
+    date_range: str = "last7Day",
     category: str = "all",
     q: str | None = None,
     page: int = 1,
-    per_page: int = 10,
+    per_page: int = 15,
+    refresh: bool = False,
 ) -> HTMLResponse:
-    import tiktok
+    import kalodata
 
     per_page = max(5, min(per_page, 50))
-    items, total_count = tiktok.fetch_trending_paged(
-        region="ID", category=category, q=q, page=page, per_page=per_page
-    )
-    categories = tiktok.get_available_categories()
-    counts_map = tiktok.get_category_counts()
+    is_kalo = kalodata.is_kalodata_configured()
+    credit_info = kalodata.get_credit_balance() if is_kalo else {"configured": False, "total_remain": 0}
+
+    items: list[dict[str, Any]] = []
+    total_count = 0
+    error_msg: str | None = None
+
+    if is_kalo:
+        items, total_count, error_msg = kalodata.fetch_trending_products(
+            region=region,
+            date_range=date_range,
+            category_id=category if category != "all" else None,
+            keyword=q,
+            page=page,
+            limit=per_page,
+            refresh=refresh,
+        )
+    else:
+        error_msg = "KaloData API key belum dikonfigurasi. Silakan tambahkan file ~/.config/kalodata/config.toml atau set variabel lingkungan KALODATA_API_KEY."
 
     total_pages = max(1, (total_count + per_page - 1) // per_page)
     current_page = max(1, min(page, total_pages))
@@ -80,20 +97,21 @@ def trending_products(
     has_next = current_page < total_pages
     start_item = (current_page - 1) * per_page + 1 if total_count > 0 else 0
     end_item = min(current_page * per_page, total_count)
-    has_session = tiktok.has_tiktok_session()
-
-    def get_category_count(cat_val: str) -> int:
-        return counts_map.get(cat_val, 0)
 
     return templates.TemplateResponse(
         request=request,
         name="trending.html",
         context={
             "items": items,
-            "categories": categories,
+            "is_kalo": is_kalo,
+            "credit_info": credit_info,
+            "error_msg": error_msg,
+            "region": region,
+            "date_range": date_range,
+            "supported_regions": kalodata.SUPPORTED_REGIONS,
+            "date_ranges": kalodata.DATE_RANGES,
             "current_category": category,
             "q": q,
-            "get_category_count": get_category_count,
             "page": current_page,
             "per_page": per_page,
             "total_count": total_count,
@@ -104,25 +122,66 @@ def trending_products(
             "next_page": current_page + 1,
             "start_item": start_item,
             "end_item": end_item,
-            "has_session": has_session,
         },
     )
 
 
 @app.post("/trending/import", response_class=HTMLResponse)
 def import_trending(request: Request, item_json: str = Form(...)) -> HTMLResponse:
+    import kalodata
     import tiktok
+    import services
 
     try:
         item = json.loads(item_json)
-        prod_id = tiktok.import_trending_product(item)
+        source = item.get("source")
+        if source == "kalodata" and kalodata.is_kalodata_configured():
+            prod_id = kalodata.import_kalodata_product(item)
+        else:
+            prod_id = tiktok.import_trending_product(item)
+        prod = services.get_product(prod_id)
+        images = prod.get("images", []) if prod else []
+
+        img_tags: list[str] = []
+        if images:
+            for img in images:
+                loc = img.get("local_path")
+                if loc:
+                    fname = Path(loc).name
+                    img_tags.append(
+                        f'<img src="/images/{prod_id}/{fname}" style="width:48px; height:48px; object-fit:cover; border-radius:6px; border:2px solid #86efac; box-shadow:0 1px 3px rgba(0,0,0,0.08);" title="Foto produk tersimpan">'
+                    )
+                elif img.get("remote_url"):
+                    img_tags.append(
+                        f'<img src="{img["remote_url"]}" style="width:48px; height:48px; object-fit:cover; border-radius:6px; border:2px solid #86efac;" title="Foto remote">'
+                    )
+        elif item.get("image_urls"):
+            for u in item.get("image_urls", []):
+                img_tags.append(
+                    f'<img src="{u}" style="width:48px; height:48px; object-fit:cover; border-radius:6px; border:2px solid #86efac;" title="Foto preview">'
+                )
+
+        images_html = ""
+        if img_tags:
+            images_html = f"""
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px;">
+              {''.join(img_tags)}
+              <span class="badge" style="background:#dcfce7; color:#15803d; font-size:0.75rem;">
+                ✓ {len(img_tags)} foto tersedia
+              </span>
+            </div>
+            """
+
         return HTMLResponse(
             f"""
             <tr style="background:#f0fdf4;">
-              <td colspan="6" style="padding:12px; color:#15803d; font-weight:600;">
-                ✓ Produk <strong>{item.get('name')}</strong> berhasil diimpor ke antrean database (ID: #{prod_id})!
+              <td colspan="7" style="padding:14px 16px; color:#15803d;">
+                <div style="font-weight:600; font-size:0.95rem;">
+                  ✓ Produk <strong>{item.get('name')}</strong> berhasil diimpor ke antrean database (ID: #{prod_id})!
+                </div>
+                {images_html}
               </td>
-              <td style="padding:12px;">
+              <td style="padding:14px 16px; vertical-align:middle;">
                 <a href="/products/{prod_id}" class="btn btn-sm">Buka Produk &rarr;</a>
               </td>
             </tr>
@@ -132,7 +191,7 @@ def import_trending(request: Request, item_json: str = Form(...)) -> HTMLRespons
         return HTMLResponse(
             f"""
             <tr style="background:#fef2f2;">
-              <td colspan="7" style="padding:12px; color:#b91c1c;">
+              <td colspan="8" style="padding:12px; color:#b91c1c;">
                 Gagal mengimpor: {e}
               </td>
             </tr>

@@ -68,6 +68,12 @@ CREATE TABLE IF NOT EXISTS jobs (
   created_at  TEXT NOT NULL,
   finished_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS kalodata_cache (
+  cache_key   TEXT PRIMARY KEY,
+  response_json TEXT NOT NULL,
+  created_at  INTEGER NOT NULL
+);
 """
 
 

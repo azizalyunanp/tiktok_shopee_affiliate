@@ -138,7 +138,14 @@ python main.py generate --all-new --style informatif
 ```
 *Opsi gaya narasi:* `santai`, `informatif`, `storytelling`.
 
-### 5. Kelola Produk & Ekspor JSON
+### 5. KaloData Real-Time Trending & AI Review Insights (Opsional)
+Jika Anda memiliki KaloData API Key, sistem otomatis mengakses ranking produk trending real-time (omset miliaran rupiah, volume penjualan) serta review pain-points pembeli:
+```bash
+python main.py kalodata-rank --region ID --limit 10       # Lihat ranking live TikTok Shop ID
+python main.py kalodata-import <product_id>               # Impor produk lengkap dengan galeri HD & review insights
+```
+
+### 6. Kelola Produk & Ekspor JSON
 ```bash
 python main.py list                            # Daftar semua produk
 python main.py show 1                          # Lihat detail dan scene prompt
@@ -164,7 +171,7 @@ Semua pengujian unit dan integrasi dapat dijalankan secara offline tanpa memerlu
 ```bash
 pytest -q
 ```
-*(48 unit & integration tests lulus)*
+*(52 unit & integration tests lulus)*
 
 ---
 

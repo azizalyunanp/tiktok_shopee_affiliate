@@ -28,12 +28,41 @@ def client(tmp_path, monkeypatch):
         yield tc
 
 
-def test_trending_page_and_import(client):
+def test_trending_page_and_import(client, monkeypatch):
+    import kalodata
+
+    monkeypatch.setattr(kalodata, "is_kalodata_configured", lambda: True)
+    monkeypatch.setattr(
+        kalodata,
+        "fetch_trending_products",
+        lambda **kwargs: (
+            [
+                {
+                    "rank": 1,
+                    "item_id": "test_viral_item",
+                    "product_id": "test_viral_item",
+                    "name": "Serum Niacinamide Glowing Viral",
+                    "price": 85000,
+                    "sold": 15000,
+                    "revenue": 1275000000,
+                    "revenue_formatted": "Rp 1.3 M",
+                    "trend_score": "Rp 1.3 M (7day)",
+                    "shop_name": "Glow Official",
+                    "category": "Beauty",
+                    "image_urls": [],
+                    "source": "kalodata",
+                }
+            ],
+            1,
+            None,
+        ),
+    )
+
     # 1. Page view
     res = client.get("/trending")
     assert res.status_code == 200
     assert "Produk TikTok Sedang Booming" in res.text
-    assert "Skintific 5X Ceramide" in res.text
+    assert "Serum Niacinamide Glowing Viral" in res.text
 
     # 2. Import item
     item_payload = json.dumps({

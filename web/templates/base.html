@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}Bot Affiliate Video Prompt{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/htmx.min.js"></script>
+  <script src="/static/copy.js" defer></script>
+</head>
+<body>
+  <header class="navbar">
+    <a href="/" class="logo">⚡ Bot Affiliate</a>
+    <nav class="nav-links">
+      <a href="/">Daftar Produk</a>
+      <a href="/trending">🔥 Produk Trending</a>
+      <a href="/products/new" class="btn btn-sm">+ Tambah Produk</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

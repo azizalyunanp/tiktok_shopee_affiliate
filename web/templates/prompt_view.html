@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+  <div>
+    <h2>Hasil Prompt: {{ product.name }}</h2>
+    <div style="font-size:0.875rem; color:var(--text-muted);">
+      Versi {{ prompt_rec.version }} | Durasi: {{ plan.total_duration_sec }}s | Rasio: {{ plan.aspect_ratio }}
+    </div>
+  </div>
+  <div style="display:flex; gap:8px; align-items:center;">
+    <select class="form-control" style="width:auto;" onchange="location = this.value;">
+      {% for pr in product.prompts %}
+        <option value="/products/{{ product.id }}/prompts/{{ pr.version }}" {% if pr.version == prompt_rec.version %}selected{% endif %}>
+          Versi {{ pr.version }}
+        </option>
+      {% endfor %}
+    </select>
+    <a href="/products/{{ product.id }}/prompts/{{ prompt_rec.version }}.json" class="btn btn-secondary btn-sm" download>Unduh JSON</a>
+    <a href="/products/{{ product.id }}" class="btn btn-secondary btn-sm">&larr; Kembali ke Detail</a>
+  </div>
+</div>
+
+<!-- Alert Reminder -->
+<div class="alert-banner">
+  ⚠️ <strong>Pengingat Unggah TikTok:</strong> Wajib aktifkan label <em>AI-generated content</em> dan sertakan penanda <em>Kemitraan Berbayar / Affiliate</em> pada saat memposting.
+</div>
+
+<!-- Hook & Quick Actions -->
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+    <h3>Hook Video (Maks 12 kata)</h3>
+    <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ plan.hook }}">Copy Hook</button>
+  </div>
+  <p style="font-size:1.05rem; font-weight:600; color:var(--primary);">"{{ plan.hook }}"</p>
+
+  {% set all_flow_prompts = [] %}
+  {% for sc in plan.scenes %}
+    {% set _ = all_flow_prompts.append("Scene " ~ sc.scene_no ~ " (" ~ sc.duration_sec ~ "s): " ~ sc.flow_prompt) %}
+  {% endfor %}
+  <div style="margin-top:14px;">
+    <button type="button" class="btn btn-sm" data-copy="{{ '\n\n'.join(all_flow_prompts) }}">
+      📋 Copy Semua Flow Prompt
+    </button>
+  </div>
+</div>
+
+<!-- Scenes List -->
+<h3 style="margin:20px 0 12px 0;">Daftar Scene Video ({{ plan.scenes|length }} Scene)</h3>
+{% for sc in plan.scenes %}
+  <div class="scene-card">
+    <div class="scene-left">
+      <div style="font-weight:700; font-size:0.85rem; margin-bottom:6px;">
+        Scene {{ sc.scene_no }} ({{ sc.duration_sec }}s)
+      </div>
+      {% if sc.visual_type == 'product_photo' and sc.reference_image %}
+        <img src="/images/{{ product.id }}/{{ sc.reference_image }}" class="thumbnail-md" alt="Ref Image">
+        <div style="font-size:0.7rem; color:#16a34a; font-weight:600; margin-top:4px;">
+          ✓ Pakai foto asli (tanpa generate)
+        </div>
+      {% else %}
+        <div class="thumbnail-md" style="display:flex; align-items:center; justify-content:center; text-align:center; font-size:0.75rem; color:var(--text-muted); background:#f1f5f9; padding:8px;">
+          AI Clip (Google Flow/Veo)
+        </div>
+      {% endif %}
+    </div>
+
+    <div class="scene-right">
+      <!-- Flow Prompt -->
+      <div style="margin-bottom:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">
+          <span style="font-size:0.75rem; font-weight:700; color:var(--text-muted);">FLOW PROMPT (INGGRIS):</span>
+          <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ sc.flow_prompt }}">Copy</button>
+        </div>
+        <div class="text-box" style="font-family:monospace; font-size:0.8rem; background:#f8fafc; border:1px solid var(--border); padding:6px; border-radius:4px;">
+          {{ sc.flow_prompt }}
+        </div>
+      </div>
+
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
+        <div>
+          <span style="font-size:0.75rem; font-weight:700; color:var(--text-muted);">GERAK KAMERA:</span>
+          <div style="font-size:0.825rem;">{{ sc.camera_motion or '-' }}</div>
+        </div>
+        <div>
+          <span style="font-size:0.75rem; font-weight:700; color:var(--text-muted);">TEKS LAYAR (MAKS 8 KATA):</span>
+          <div style="font-size:0.825rem; font-weight:600;">{{ sc.on_screen_text or '-' }}</div>
+        </div>
+      </div>
+
+      <!-- Voiceover -->
+      <div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">
+          <span style="font-size:0.75rem; font-weight:700; color:var(--text-muted);">VOICEOVER:</span>
+          <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ sc.voiceover }}">Copy</button>
+        </div>
+        <div style="font-size:0.85rem; color:#1e293b;">{{ sc.voiceover }}</div>
+      </div>
+    </div>
+  </div>
+{% endfor %}
+
+<!-- Voiceover Full -->
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+    <h3>Voiceover Lengkap</h3>
+    <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ plan.voiceover_full }}">Copy Voiceover</button>
+  </div>
+  <p style="font-size:0.9rem; line-height:1.6;">{{ plan.voiceover_full }}</p>
+</div>
+
+<!-- Caption & Hashtags & CTA -->
+{% set full_caption_block = plan.caption ~ '\n\n' ~ (' '.join(plan.hashtags)) ~ '\n\n' ~ plan.cta %}
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+    <h3>Caption, Hashtags & CTA TikTok</h3>
+    <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ full_caption_block }}">Copy Semua</button>
+  </div>
+  <p style="font-size:0.9rem; white-space:pre-line; background:#f8fafc; border:1px solid var(--border); padding:10px; border-radius:4px;">
+{{ full_caption_block }}
+  </p>
+</div>
+
+<!-- Claims Used Table -->
+<div class="card">
+  <h3>Sumber Klaim yang Digunakan (Guardrail)</h3>
+  {% if plan.claims_used %}
+    <div class="table-wrap" style="margin-top:8px;">
+      <table>
+        <thead>
+          <tr>
+            <th>Klaim / Fakta</th>
+            <th>Field Sumber</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for cl in plan.claims_used %}
+            <tr>
+              <td>{{ cl.claim }}</td>
+              <td><code>{{ cl.source_field }}</code></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p style="font-size:0.875rem; color:var(--text-muted);">Tidak ada klaim spesifik yang digunakan.</p>
+  {% endif %}
+</div>
+{% endblock %}

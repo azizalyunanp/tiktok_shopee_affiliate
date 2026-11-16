@@ -1,0 +1,9 @@
+playwright
+httpx
+anthropic
+python-dotenv
+pytest
+fastapi
+uvicorn
+jinja2
+python-multipart

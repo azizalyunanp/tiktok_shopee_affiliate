@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+  <div>
+    <h2>{{ product.name }}</h2>
+    <div style="font-size:0.875rem; color:var(--text-muted);">
+      Sumber: {{ product.source }} | Toko: {{ product.shop_name or '-' }}
+    </div>
+  </div>
+  <div>
+    <span class="badge badge-{{ product.status }}">{{ product.status }}</span>
+  </div>
+</div>
+
+<!-- Gallery -->
+<div class="card">
+  <h3>Galeri Foto Produk</h3>
+  <div class="grid-gallery">
+    {% for img in product.images %}
+      <img src="/images/{{ product.id }}/{{ img.local_path.split('/')[-1] }}" class="thumbnail-md" alt="Foto #{{ img.position }}">
+    {% else %}
+      <p style="font-size:0.875rem; color:var(--text-muted);">Belum ada foto tersimpan.</p>
+    {% endfor %}
+  </div>
+</div>
+
+<!-- Data & Form Affiliate -->
+<div class="card">
+  <h3>Data Produk & Link Affiliate</h3>
+  <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:12px; margin: 12px 0;">
+    <div><strong>Harga:</strong> {% if product.price is not none %}Rp {{ "{:,}".format(product.price) }}{% else %}-{% endif %}</div>
+    <div><strong>Harga Coret:</strong> {% if product.price_before is not none %}Rp {{ "{:,}".format(product.price_before) }}{% else %}-{% endif %}</div>
+    <div><strong>Terjual:</strong> {{ product.sold or '-' }}</div>
+    <div><strong>Rating:</strong> {{ product.rating or '-' }} ({{ product.rating_count or 0 }} ulasan)</div>
+  </div>
+  <p style="font-size:0.875rem; margin-bottom:12px;"><strong>Deskripsi:</strong> {{ product.description or '-' }}</p>
+
+  <form hx-post="/products/{{ product.id }}/affiliate" hx-swap="outerHTML" style="margin-top:16px;">
+    <div class="form-group">
+      <label for="affiliate_url">Link Affiliate Shopee</label>
+      <div style="display:flex; gap:8px;">
+        <input type="url" name="affiliate_url" id="affiliate_url" class="form-control"
+               value="{{ product.affiliate_url or '' }}" placeholder="https://shope.ee/..." required>
+        <button type="submit" class="btn btn-secondary">Simpan Link</button>
+      </div>
+    </div>
+  </form>
+</div>
+
+<!-- Checklist -->
+{% set checklist = product.checklist %}
+{% set status = product.status %}
+{% set product_id = product.id %}
+{% include "partials/checklist.html" %}
+
+<!-- Generate Prompt Box -->
+<div class="card">
+  <h3>Generate Video Plan</h3>
+  <p style="font-size:0.875rem; color:var(--text-muted); margin-bottom:12px;">
+    Pilih gaya narasi dan target total durasi. Model AI akan menyusun scene, hook, visual prompt untuk Google Flow/Veo, dan voiceover.
+  </p>
+  <form hx-post="/products/{{ product.id }}/generate" hx-target="#gen-job-container" hx-swap="innerHTML">
+    <div style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
+      <div class="form-group" style="flex:1;">
+        <label for="style">Gaya Narasi</label>
+        <select name="style" id="style" class="form-control">
+          <option value="santai">Santai</option>
+          <option value="informatif">Informatif</option>
+          <option value="storytelling">Storytelling</option>
+        </select>
+      </div>
+      <div class="form-group" style="flex:1;">
+        <label for="duration">Target Total Durasi (Detik)</label>
+        <input type="number" name="duration" id="duration" class="form-control" value="24" min="15" max="30">
+      </div>
+    </div>
+    <button type="submit" class="btn">Generate Prompt Baru</button>
+  </form>
+  <div id="gen-job-container" style="margin-top:16px;"></div>
+</div>
+
+<!-- Versi Prompt -->
+<div class="card">
+  <h3>Riwayat Versi Prompt</h3>
+  {% if product.prompts %}
+    <div style="margin-top:10px;">
+      {% for pr in product.prompts %}
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid var(--border);">
+          <div>
+            <strong>Versi {{ pr.version }}</strong> (Gaya: {{ pr.style or 'santai' }}, Durasi: {{ pr.duration }}s)
+            <div style="font-size:0.75rem; color:var(--text-muted);">{{ pr.created_at }}</div>
+          </div>
+          <div>
+            <a href="/products/{{ product.id }}/prompts/{{ pr.version }}" class="btn btn-secondary btn-sm">Buka Prompt &rarr;</a>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p style="font-size:0.875rem; color:var(--text-muted); margin-top:8px;">Belum ada versi prompt yang dibuat.</p>
+  {% endif %}
+</div>
+{% endblock %}

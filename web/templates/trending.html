@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+  <div>
+    <div style="display:flex; align-items:center; gap:10px; margin-bottom:4px;">
+      <h2 style="margin:0;">🔥 Produk TikTok Sedang Booming & Trending</h2>
+      {% if has_session %}
+        <span class="badge" style="background:#dcfce7; color:#15803d; font-size:0.75rem;">✓ Sesi TikTok Terhubung</span>
+      {% else %}
+        <span class="badge" style="background:#fef9c3; color:#854d0e; font-size:0.75rem;" title="Jalankan: python main.py tiktok-login untuk sinkronisasi live dari Affiliate Center">
+          ℹ️ Sesi Lokal · Ketik: python main.py tiktok-login
+        </span>
+      {% endif %}
+    </div>
+    <p style="font-size:0.875rem; color:var(--text-muted); margin:0;">
+      Peringkat produk viral dengan volume penjualan dan interaksi tertinggi di TikTok Shop Indonesia.
+    </p>
+  </div>
+  <form method="get" action="/trending" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+    <select name="category" class="form-control" style="width:auto;" onchange="this.form.submit()">
+      <option value="all" {% if current_category == 'all' %}selected{% endif %}>Semua Kategori (Semua)</option>
+        {% for cat in categories %}
+          {% set count = get_category_count(cat.value) %}
+          <option value="{{ cat.value }}" {% if current_category == cat.value %}selected{% endif %}>
+            {{ cat.label }}{% if count > 0 %} ({{ count }} produk){% endif %}
+          </option>
+        {% endfor %}
+    </select>
+    <select name="per_page" class="form-control" style="width:auto;" onchange="this.form.submit()">
+      <option value="10" {% if per_page == 10 %}selected{% endif %}>10 per hal</option>
+      <option value="20" {% if per_page == 20 %}selected{% endif %}>20 per hal</option>
+      <option value="30" {% if per_page == 30 %}selected{% endif %}>30 per hal</option>
+    </select>
+    <input type="text" name="q" value="{{ q or '' }}" placeholder="Cari produk viral..." class="form-control" style="width:200px;">
+    <button type="submit" class="btn btn-secondary btn-sm">Cari</button>
+    {% if current_category != 'all' or q or page > 1 %}
+      <a href="/trending" class="btn btn-secondary btn-sm">Reset</a>
+    {% endif %}
+  </form>
+</div>
+
+<div class="card" style="padding:0;">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th style="width:50px;">Rank</th>
+          <th>Nama Produk & Toko</th>
+          <th>Kategori</th>
+          <th>Tren Penjualan</th>
+          <th>Harga</th>
+          <th>Estimasi Terjual</th>
+          <th style="width:140px;">Aksi</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in items %}
+        <tr id="row-{{ item.item_id }}">
+          <td>
+            <span class="badge" style="background:#fef08a; color:#854d0e; font-size:0.85rem;">
+              #{{ item.rank }}
+            </span>
+          </td>
+          <td>
+            <div style="font-weight:600; color:var(--text);">
+              {{ item.name }}
+            </div>
+            <div style="font-size:0.75rem; color:var(--text-muted);">
+              Toko: {{ item.shop_name }}
+            </div>
+          </td>
+          <td><span class="badge" style="background:#e0e7ff; color:#3730a3;">{{ item.category }}</span></td>
+          <td>
+            <span style="color:#16a34a; font-weight:700; font-size:0.85rem;">
+              🔥 {{ item.trend_score }}
+            </span>
+          </td>
+          <td><strong>Rp {{ "{:,}".format(item.price) }}</strong></td>
+          <td>{{ "{:,}".format(item.sold) }} unit</td>
+          <td>
+            <form hx-post="/trending/import" hx-target="#row-{{ item.item_id }}" hx-swap="outerHTML">
+              <input type="hidden" name="item_json" value="{{ item|tojson|forceescape }}">
+              <button type="submit" class="btn btn-sm">
+                + Impor Produk
+              </button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="7" style="text-align:center; padding:32px; color:var(--text-muted);">
+            Belum ada katalog trending di kategori ini saat ini.<br>
+            <span style="font-size:0.825rem; margin-top:4px; display:inline-block;">Gunakan menu <strong>+ Tambah Produk</strong> untuk langsung scrape link produk TikTok Shop di kategori ini.</span>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if total_count > 0 %}
+  <div style="display:flex; justify-content:space-between; align-items:center; padding:12px 16px; border-top:1px solid var(--border); flex-wrap:wrap; gap:8px;">
+    <div style="font-size:0.825rem; color:var(--text-muted);">
+      Menampilkan <strong>{{ start_item }}</strong> - <strong>{{ end_item }}</strong> dari <strong>{{ total_count }}</strong> produk (Halaman {{ page }} dari {{ total_pages }})
+    </div>
+    <div style="display:flex; gap:4px; align-items:center;">
+      {% if has_prev %}
+        <a href="/trending?category={{ current_category }}&q={{ q or '' }}&per_page={{ per_page }}&page={{ prev_page }}" class="btn btn-secondary btn-sm">&laquo; Sebelumnya</a>
+      {% else %}
+        <button class="btn btn-secondary btn-sm" disabled style="opacity:0.5; cursor:not-allowed;">&laquo; Sebelumnya</button>
+      {% endif %}
+
+      {% for p_num in range(1, total_pages + 1) %}
+        {% if p_num == page %}
+          <span class="btn btn-sm" style="background:var(--primary); color:white; pointer-events:none;">{{ p_num }}</span>
+        {% elif p_num <= 3 or p_num >= total_pages - 1 or (p_num >= page - 1 and p_num <= page + 1) %}
+          <a href="/trending?category={{ current_category }}&q={{ q or '' }}&per_page={{ per_page }}&page={{ p_num }}" class="btn btn-secondary btn-sm">{{ p_num }}</a>
+        {% elif p_num == 4 and total_pages > 6 and page > 4 %}
+          <span style="padding:0 4px; color:var(--text-muted);">...</span>
+        {% endif %}
+      {% endfor %}
+
+      {% if has_next %}
+        <a href="/trending?category={{ current_category }}&q={{ q or '' }}&per_page={{ per_page }}&page={{ next_page }}" class="btn btn-secondary btn-sm">Berikutnya &raquo;</a>
+      {% else %}
+        <button class="btn btn-secondary btn-sm" disabled style="opacity:0.5; cursor:not-allowed;">Berikutnya &raquo;</button>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

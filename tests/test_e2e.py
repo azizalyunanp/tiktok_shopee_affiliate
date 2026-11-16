@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+import os
+import subprocess
+import time
+import pytest
+from playwright.sync_api import sync_playwright
+
+import config
+import db
+
+
+@pytest.fixture(scope="module")
+def live_server(tmp_path_factory):
+    temp_dir = tmp_path_factory.mktemp("e2e_data")
+    db_file = temp_dir / "e2e.db"
+    images_dir = temp_dir / "images"
+    exports_dir = temp_dir / "exports"
+
+    os.environ["DATA_DIR"] = str(temp_dir)
+    os.environ["WEB_PORT"] = "8009"
+
+    config.DATA_DIR = temp_dir
+    config.DB_PATH = db_file
+    config.IMAGES_DIR = images_dir
+    config.EXPORTS_DIR = exports_dir
+    db.init_db(db_file)
+
+    server_process = subprocess.Popen(
+        [
+            ".venv/bin/python",
+            "-m",
+            "uvicorn",
+            "web.app:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "8009",
+            "--log-level",
+            "warning",
+        ],
+        env=os.environ,
+    )
+
+    # Wait for server to be responsive
+    time.sleep(1.5)
+
+    yield "http://127.0.0.1:8009"
+
+    server_process.terminate()
+    server_process.wait()
+
+
+def test_e2e_full_journey(live_server):
+    js_errors: list[str] = []
+    http_errors: list[str] = []
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page()
+
+        page.on("pageerror", lambda err: js_errors.append(str(err)))
+        page.on("response", lambda resp: http_errors.append(f"{resp.status} {resp.url}") if resp.status >= 400 else None)
+
+        # 1. Buka Homepage
+        page.goto(f"{live_server}/")
+        assert "Daftar Produk Affiliate" in page.title() or "Bot Affiliate" in page.title()
+        assert page.locator("table").is_visible()
+
+        # 2. Buka halaman Tambah Produk
+        page.click("text=+ Tambah Produk")
+        page.wait_for_url("**/products/new")
+
+        # 3. Klik tab Input Manual
+        page.click("#tab-manual-btn")
+        assert page.locator("#tab-manual").is_visible()
+
+        # 4. Isi Form Manual
+        page.fill("#name", "Sepatu Sneakers Sport E2E")
+        page.fill("#price", "250000")
+        page.fill("#sold", "1200")
+        page.fill("#rating", "4.9")
+        page.fill("#shop_name", "Sneakers Store")
+        page.fill("#description", "Sneakers berkualitas tinggi dengan sol empuk.")
+
+        # 5. Submit Form
+        page.click("button:has-text('Simpan Produk')")
+        page.wait_for_url("**/products/*")
+
+        # 6. Verifikasi Detail Produk
+        assert page.locator("h2:has-text('Sepatu Sneakers Sport E2E')").is_visible()
+        assert page.locator(".badge-new").first.is_visible()
+
+        # 7. Simpan link affiliate
+        page.fill("#affiliate_url", "https://shope.ee/sneakerse2e")
+        page.click("button:has-text('Simpan Link')")
+        page.wait_for_selector("text=✓ Tersimpan")
+
+        # 8. Cek interaksi Checklist Produksi
+        # Klik checkbox 'Diedit (Video Done)'
+        page.click("label:has-text('Diedit (Video Done)') input")
+        page.wait_for_selector(".badge-video_done")
+
+        # 9. Verifikasi persistensi reload
+        page.reload()
+        assert page.locator(".badge-video_done").first.is_visible()
+        aff_input = page.locator("#affiliate_url")
+        assert aff_input.input_value() == "https://shope.ee/sneakerse2e"
+
+        # 10. Navigasi kembali ke daftar produk
+        page.click("text=Daftar Produk")
+        page.wait_for_url(f"{live_server}/")
+        assert page.locator("td:has-text('Sepatu Sneakers Sport E2E')").is_visible()
+        assert page.locator("td:has-text('250,000')").is_visible()
+
+        # 11. Buka Halaman Trending & Impor Produk Viral
+        page.click("text=🔥 Produk Trending")
+        page.wait_for_url(f"{live_server}/trending")
+        assert page.locator("h2:has-text('Produk TikTok Sedang Booming')").is_visible()
+
+        # Klik tombol '+ Impor Produk' pada item pertama
+        page.locator("button:has-text('+ Impor Produk')").first.click()
+        page.wait_for_selector("text=berhasil diimpor ke antrean database")
+
+        # Buka produk yang diimpor
+        page.click("a:has-text('Buka Produk')")
+        page.wait_for_url("**/products/*")
+        assert page.locator(".badge-new").first.is_visible()
+
+        browser.close()
+
+    assert js_errors == [], f"Ditemukan error JavaScript pada browser: {js_errors}"
+    assert http_errors == [], f"Ditemukan error HTTP 4xx/5xx: {http_errors}"

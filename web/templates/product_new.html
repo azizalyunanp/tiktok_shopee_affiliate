@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="card">
+  <h2>Tambah Produk Baru</h2>
+  <div class="tabs">
+    <button type="button" class="tab-btn active" id="tab-urls-btn" onclick="showTab('urls')">Scrape URL Shopee</button>
+    <button type="button" class="tab-btn" id="tab-manual-btn" onclick="showTab('manual')">Input Manual</button>
+  </div>
+
+  <!-- Tab 1: Scrape URLs -->
+  <div id="tab-urls">
+    <p style="font-size:0.875rem; color:var(--text-muted); margin-bottom:12px;">
+      Tempel satu atau beberapa URL produk Shopee atau TikTok Shop (satu per baris). Sistem mendeteksi otomatis dan scrape di latar belakang.
+    </p>
+    <form hx-post="/products/new/urls" hx-target="#jobs-container" hx-swap="beforeend">
+      <div class="form-group">
+        <label for="urls">URL Produk Shopee / TikTok Shop</label>
+        <textarea name="urls" id="urls" rows="4" class="form-control" placeholder="https://shopee.co.id/product-title-i.12345.67890&#10;https://vt.tiktok.com/ZS2xYqWp/&#10;https://shop.tiktok.com/view/product/172948291" required></textarea>
+      </div>
+      <button type="submit" class="btn">Mulai Scrape</button>
+    </form>
+    <div id="jobs-container" style="margin-top:20px;"></div>
+  </div>
+
+  <!-- Tab 2: Manual Input -->
+  <div id="tab-manual" style="display:none;">
+    <form method="post" action="/products/new/manual" enctype="multipart/form-data">
+      <div class="form-group">
+        <label for="name">Nama Produk *</label>
+        <input type="text" name="name" id="name" class="form-control" required>
+      </div>
+      <div style="display:flex; gap:12px; flex-wrap:wrap;">
+        <div class="form-group" style="flex:1;">
+          <label for="price">Harga (Rp)</label>
+          <input type="number" name="price" id="price" class="form-control">
+        </div>
+        <div class="form-group" style="flex:1;">
+          <label for="price_before">Harga Coret (Rp)</label>
+          <input type="number" name="price_before" id="price_before" class="form-control">
+        </div>
+      </div>
+      <div style="display:flex; gap:12px; flex-wrap:wrap;">
+        <div class="form-group" style="flex:1;">
+          <label for="sold">Jumlah Terjual</label>
+          <input type="number" name="sold" id="sold" class="form-control">
+        </div>
+        <div class="form-group" style="flex:1;">
+          <label for="rating">Rating (contoh: 4.8)</label>
+          <input type="number" step="0.1" name="rating" id="rating" class="form-control">
+        </div>
+        <div class="form-group" style="flex:1;">
+          <label for="shop_name">Nama Toko</label>
+          <input type="text" name="shop_name" id="shop_name" class="form-control">
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="description">Deskripsi Produk</label>
+        <textarea name="description" id="description" rows="4" class="form-control"></textarea>
+      </div>
+      <div class="form-group">
+        <label for="images">Unggah Foto Produk (Maks 6 foto, .jpg, .png, .webp, maks 10MB)</label>
+        <input type="file" name="images" id="images" class="form-control" multiple accept=".jpg,.jpeg,.png,.webp">
+      </div>
+      <button type="submit" class="btn">Simpan Produk</button>
+    </form>
+  </div>
+</div>
+
+<script>
+function showTab(name) {
+  document.getElementById('tab-urls').style.display = name === 'urls' ? 'block' : 'none';
+  document.getElementById('tab-manual').style.display = name === 'manual' ? 'block' : 'none';
+  document.getElementById('tab-urls-btn').classList.toggle('active', name === 'urls');
+  document.getElementById('tab-manual-btn').classList.toggle('active', name === 'manual');
+}
+</script>
+{% endblock %}

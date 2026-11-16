@@ -1,0 +1,121 @@
+from __future__ import annotations
+
+import sqlite3
+import pytest
+from db import init_db, get_connection, db_session, reset_interrupted_jobs
+
+
+@pytest.fixture
+def test_db():
+    conn = get_connection(":memory:")
+    init_db(conn)
+    yield conn
+    conn.close()
+
+
+def test_schema_creation(test_db):
+    tables = [
+        row["name"]
+        for row in test_db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+        ).fetchall()
+    ]
+    assert "products" in tables
+    assert "images" in tables
+    assert "video_prompts" in tables
+    assert "checklist" in tables
+    assert "jobs" in tables
+
+
+def test_unique_shop_and_item_id(test_db):
+    test_db.execute(
+        """
+        INSERT INTO products (source, shop_id, item_id, name, scraped_at)
+        VALUES ('shopee', '123', '456', 'Product A', datetime('now'))
+        """
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        test_db.execute(
+            """
+            INSERT INTO products (source, shop_id, item_id, name, scraped_at)
+            VALUES ('shopee', '123', '456', 'Product B', datetime('now'))
+            """
+        )
+
+
+def test_manual_products_no_conflict_on_null_shop_item(test_db):
+    test_db.execute(
+        """
+        INSERT INTO products (source, shop_id, item_id, name, scraped_at)
+        VALUES ('manual', NULL, NULL, 'Manual 1', datetime('now'))
+        """
+    )
+    test_db.execute(
+        """
+        INSERT INTO products (source, shop_id, item_id, name, scraped_at)
+        VALUES ('manual', NULL, NULL, 'Manual 2', datetime('now'))
+        """
+    )
+    count = test_db.execute("SELECT count(*) as c FROM products WHERE source='manual'").fetchone()["c"]
+    assert count == 2
+
+
+def test_video_prompts_versioning_and_cascade_delete(test_db):
+    cursor = test_db.execute(
+        """
+        INSERT INTO products (source, name, scraped_at)
+        VALUES ('manual', 'Test Product', datetime('now'))
+        """
+    )
+    prod_id = cursor.lastrowid
+
+    test_db.execute(
+        """
+        INSERT INTO video_prompts (product_id, version, plan_json, created_at)
+        VALUES (?, 1, '{"version": 1}', datetime('now'))
+        """,
+        (prod_id,),
+    )
+    test_db.execute(
+        """
+        INSERT INTO video_prompts (product_id, version, plan_json, created_at)
+        VALUES (?, 2, '{"version": 2}', datetime('now'))
+        """,
+        (prod_id,),
+    )
+
+    with pytest.raises(sqlite3.IntegrityError):
+        test_db.execute(
+            """
+            INSERT INTO video_prompts (product_id, version, plan_json, created_at)
+            VALUES (?, 1, '{"duplicate": 1}', datetime('now'))
+            """,
+            (prod_id,),
+        )
+
+    prompts = test_db.execute(
+        "SELECT version FROM video_prompts WHERE product_id=? ORDER BY version",
+        (prod_id,),
+    ).fetchall()
+    assert [p["version"] for p in prompts] == [1, 2]
+
+    # Test foreign key cascade delete
+    test_db.execute("DELETE FROM products WHERE id=?", (prod_id,))
+    remaining = test_db.execute(
+        "SELECT count(*) as c FROM video_prompts WHERE product_id=?", (prod_id,)
+    ).fetchone()["c"]
+    assert remaining == 0
+
+
+def test_reset_interrupted_jobs(test_db):
+    test_db.execute(
+        "INSERT INTO jobs (kind, status, created_at) VALUES ('scrape', 'running', datetime('now'))"
+    )
+    test_db.execute(
+        "INSERT INTO jobs (kind, status, created_at) VALUES ('generate', 'queued', datetime('now'))"
+    )
+    reset_count = reset_interrupted_jobs(test_db)
+    assert reset_count == 1
+    job = test_db.execute("SELECT * FROM jobs WHERE kind='scrape'").fetchone()
+    assert job["status"] == "failed"
+    assert "dihentikan saat server mati" in job["message"]

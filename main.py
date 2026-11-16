@@ -1,0 +1,325 @@
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import config
+import db
+from models import BotAffiliateError, ValidationError, ScrapeError, GenerationError
+import services
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    db.init_db()
+    print("Database dan folder data berhasil diinisialisasi.")
+    return 0
+
+
+def cmd_add_manual(args: argparse.Namespace) -> int:
+    images: list[Path] = []
+    if args.images:
+        for p in args.images.split(","):
+            p_strip = p.strip()
+            if p_strip:
+                images.append(Path(p_strip))
+
+    data = {
+        "name": args.name,
+        "price": args.price,
+        "price_before": args.price_before,
+        "sold": args.sold,
+        "rating": args.rating,
+        "rating_count": args.rating_count,
+        "description": args.desc,
+        "shop_name": args.shop_name,
+        "url": args.url,
+    }
+
+    try:
+        product_id = services.add_manual_product(data, images)
+        print(f"Produk manual berhasil ditambahkan dengan ID: {product_id}")
+        return 0
+    except ValidationError as e:
+        print(f"Kesalahan input: {e}", file=sys.stderr)
+        return 1
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    products = services.list_products(status=args.status, q=args.q)
+    if not products:
+        print("Tidak ada produk ditemukan.")
+        return 0
+
+    print(f"{'ID':<5} | {'Status':<11} | {'Harga (Rp)':<12} | {'Terjual':<8} | {'Versi':<6} | {'Nama'}")
+    print("-" * 80)
+    for p in products:
+        p_id = p["id"]
+        status = p["status"]
+        price = f"{p['price']:,}" if p["price"] is not None else "-"
+        sold = f"{p['sold']:,}" if p["sold"] is not None else "-"
+        version = f"v{p['latest_version']}" if p["latest_version"] else "-"
+        name = p["name"][:35] + ("..." if len(p["name"]) > 35 else "")
+        print(f"{p_id:<5} | {status:<11} | {price:<12} | {sold:<8} | {version:<6} | {name}")
+    return 0
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    prod = services.get_product(args.id)
+    if not prod:
+        print(f"Produk dengan ID {args.id} tidak ditemukan.", file=sys.stderr)
+        return 1
+
+    print(f"=== Detail Produk #{prod['id']} ===")
+    print(f"Nama         : {prod['name']}")
+    print(f"Sumber       : {prod['source']}")
+    print(f"Harga        : Rp {prod['price']:,}" if prod['price'] is not None else "Harga        : -")
+    print(f"Terjual      : {prod['sold']}")
+    print(f"Rating       : {prod['rating']} ({prod['rating_count']} ulasan)")
+    print(f"Status       : {prod['status']}")
+    print(f"Link Affil   : {prod['affiliate_url'] or '-'}")
+    print(f"Toko         : {prod['shop_name'] or '-'}")
+    print(f"Deskripsi    : {(prod['description'] or '')[:120]}...")
+    print(f"Gambar Lokal : {len(prod['images'])} file")
+    print(f"Versi Prompt : {len(prod['prompts'])}")
+
+    prompt_rec = services.get_prompt(args.id, version=args.version)
+    if prompt_rec:
+        print(f"\n=== Video Plan (Versi {prompt_rec['version']}) ===")
+        print(json.dumps(prompt_rec["plan"], indent=2, ensure_ascii=False))
+    else:
+        print("\nBelum ada prompt yang di-generate.")
+    return 0
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    try:
+        if args.all:
+            out_file = services.export_all()
+            print(f"Semua prompt berhasil diekspor ke: {out_file}")
+            return 0
+        elif args.id is not None:
+            out_file = services.export_prompt(args.id, version=args.version)
+            print(f"Prompt produk #{args.id} berhasil diekspor ke: {out_file}")
+            return 0
+        else:
+            print("Tentukan <id> produk atau gunakan flag --all.", file=sys.stderr)
+            return 1
+    except ValidationError as e:
+        print(f"Gagal ekspor: {e}", file=sys.stderr)
+        return 1
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    try:
+        services.set_status(args.id, args.status)
+        print(f"Status produk #{args.id} diubah menjadi '{args.status}'.")
+        return 0
+    except ValidationError as e:
+        print(f"Kesalahan: {e}", file=sys.stderr)
+        return 1
+
+
+def cmd_set_affiliate(args: argparse.Namespace) -> int:
+    try:
+        services.set_affiliate(args.id, args.url)
+        print(f"Link affiliate produk #{args.id} berhasil diperbarui.")
+        return 0
+    except Exception as e:
+        print(f"Kesalahan: {e}", file=sys.stderr)
+        return 1
+
+
+def cmd_scrape(args: argparse.Namespace) -> int:
+    # Forward to scraper (akan dihubungkan di Milestone 3)
+    try:
+        import scraper
+
+        urls: list[str] = []
+        if args.file:
+            path = Path(args.file)
+            if not path.exists():
+                print(f"File {args.file} tidak ditemukan.", file=sys.stderr)
+                return 1
+            urls.extend([line.strip() for line in path.read_text().splitlines() if line.strip()])
+        if args.urls:
+            urls.extend(args.urls)
+
+        if not urls:
+            print("Tidak ada URL yang diberikan.", file=sys.stderr)
+            return 1
+
+        for url in urls:
+            try:
+                prod_id = scraper.scrape_and_save(url, refresh=args.refresh, headless=not args.headed)
+                print(f"Berhasil scrape URL {url} -> Produk ID: {prod_id}")
+            except ScrapeError as se:
+                print(f"Gagal scrape {url}: {se}. Gunakan 'add-manual' sebagai alternatif.", file=sys.stderr)
+                return 2
+        return 0
+    except ImportError:
+        print("Modul scraper belum tersedia (Milestone 3).", file=sys.stderr)
+        return 2
+
+
+def cmd_generate(args: argparse.Namespace) -> int:
+    # Forward to generator (akan dihubungkan di Milestone 2)
+    try:
+        import generator
+
+        if args.all_new:
+            new_prods = services.list_products(status="new")
+            if not new_prods:
+                print("Tidak ada produk berstatus 'new'.")
+                return 0
+            for p in new_prods:
+                v = generator.generate_for_product(p["id"], style=args.style, duration=args.duration)
+                print(f"Produk #{p['id']} berhasil generate prompt versi {v}.")
+            return 0
+
+        if args.id is None:
+            print("Tentukan <id> produk atau gunakan flag --all-new.", file=sys.stderr)
+            return 1
+
+        v = generator.generate_for_product(args.id, style=args.style, duration=args.duration)
+        print(f"Produk #{args.id} berhasil generate prompt versi {v}.")
+        return 0
+    except GenerationError as ge:
+        print(f"Kegagalan generate: {ge}", file=sys.stderr)
+        return 2
+    except ImportError:
+        print("Modul generator belum tersedia (Milestone 2).", file=sys.stderr)
+        return 2
+
+
+def cmd_tiktok_login(args: argparse.Namespace) -> int:
+    import tiktok
+
+    ok = tiktok.login_tiktok_affiliate()
+    return 0 if ok else 1
+
+
+def cmd_tiktok_sync(args: argparse.Namespace) -> int:
+    import tiktok
+
+    items = tiktok.sync_tiktok_affiliate_products(category=args.category, pages=args.pages)
+    print(f"Berhasil sinkronisasi {len(items)} produk trending (Kategori: {args.category}).")
+    return 0
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    try:
+        import uvicorn
+        from web.app import app
+
+        port = args.port or config.WEB_PORT
+        print(f"Menjalankan web UI di http://127.0.0.1:{port}")
+        uvicorn.run(app, host="127.0.0.1", port=port, log_level="info")
+        return 0
+    except ImportError:
+        print("Modul web belum tersedia (Milestone 4).", file=sys.stderr)
+        return 2
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Bot Affiliate: Shopee to Faceless TikTok Video Prompts")
+    subparsers = parser.add_subparsers(dest="subcommand", required=True)
+
+    # init
+    p_init = subparsers.add_parser("init", help="Inisialisasi database dan folder data")
+    p_init.set_defaults(func=cmd_init)
+
+    # add-manual
+    p_manual = subparsers.add_parser("add-manual", help="Tambah produk manual tanpa scraping")
+    p_manual.add_argument("--name", required=True, help="Nama produk")
+    p_manual.add_argument("--price", type=int, help="Harga dalam rupiah")
+    p_manual.add_argument("--price-before", type=int, help="Harga sebelum diskon")
+    p_manual.add_argument("--sold", type=int, help="Jumlah terjual")
+    p_manual.add_argument("--rating", type=float, help="Nilai rating (contoh: 4.8)")
+    p_manual.add_argument("--rating-count", type=int, help="Jumlah ulasan rating")
+    p_manual.add_argument("--desc", help="Deskripsi produk")
+    p_manual.add_argument("--shop-name", help="Nama toko")
+    p_manual.add_argument("--url", help="URL asli produk")
+    p_manual.add_argument("--images", help="Daftar path gambar dipisah koma (a.jpg,b.jpg)")
+    p_manual.set_defaults(func=cmd_add_manual)
+
+    # list
+    p_list = subparsers.add_parser("list", help="Daftar produk")
+    p_list.add_argument("--status", help="Filter berdasarkan status (new|prompted|video_done|posted)")
+    p_list.add_argument("-q", help="Pencarian nama produk atau toko")
+    p_list.set_defaults(func=cmd_list)
+
+    # show
+    p_show = subparsers.add_parser("show", help="Tampilkan detail produk dan prompt")
+    p_show.add_argument("id", type=int, help="ID produk")
+    p_show.add_argument("--version", type=int, help="Nomor versi prompt tertentu")
+    p_show.set_defaults(func=cmd_show)
+
+    # export
+    p_export = subparsers.add_parser("export", help="Ekspor prompt ke file JSON")
+    p_export.add_argument("id", type=int, nargs="?", help="ID produk")
+    p_export.add_argument("--version", type=int, help="Versi prompt tertentu")
+    p_export.add_argument("--all", action="store_true", help="Ekspor semua prompt terbaru")
+    p_export.set_defaults(func=cmd_export)
+
+    # status
+    p_status = subparsers.add_parser("status", help="Ubah status produk")
+    p_status.add_argument("id", type=int, help="ID produk")
+    p_status.add_argument("status", help="Status baru (new|prompted|video_done|posted)")
+    p_status.set_defaults(func=cmd_status)
+
+    # set-affiliate
+    p_aff = subparsers.add_parser("set-affiliate", help="Set link affiliate produk")
+    p_aff.add_argument("id", type=int, help="ID produk")
+    p_aff.add_argument("url", help="URL affiliate")
+    p_aff.set_defaults(func=cmd_set_affiliate)
+
+    # scrape
+    p_scrape = subparsers.add_parser("scrape", help="Scrape satu atau banyak URL Shopee")
+    p_scrape.add_argument("urls", nargs="*", help="URL produk Shopee")
+    p_scrape.add_argument("--file", help="File teks berisi daftar URL (satu per baris)")
+    p_scrape.add_argument("--headed", action="store_true", help="Tampilkan jendela browser")
+    p_scrape.add_argument("--refresh", action="store_true", help="Timpa produk jika sudah ada")
+    p_scrape.set_defaults(func=cmd_scrape)
+
+    # generate
+    p_gen = subparsers.add_parser("generate", help="Generate prompt video dengan AI")
+    p_gen.add_argument("id", type=int, nargs="?", help="ID produk")
+    p_gen.add_argument("--style", default="santai", help="Gaya narasi (santai|informatif|storytelling)")
+    p_gen.add_argument("--duration", type=int, default=24, help="Target total durasi dalam detik")
+    p_gen.add_argument("--all-new", action="store_true", help="Generate semua produk berstatus 'new'")
+    p_gen.set_defaults(func=cmd_generate)
+
+    # serve
+    p_serve = subparsers.add_parser("serve", help="Jalankan Web UI lokal")
+    p_serve.add_argument("--port", type=int, help="Port web server (default 8000)")
+    p_serve.set_defaults(func=cmd_serve)
+
+    # tiktok-login
+    p_tt_login = subparsers.add_parser(
+        "tiktok-login", help="Login ke akun TikTok Affiliate Center (menyimpan sesi browser)"
+    )
+    p_tt_login.set_defaults(func=cmd_tiktok_login)
+
+    # tiktok-sync
+    p_tt_sync = subparsers.add_parser(
+        "tiktok-sync", help="Tarik katalog produk trending dari TikTok Affiliate Center"
+    )
+    p_tt_sync.add_argument("--category", default="all", help="Kategori produk (default: all)")
+    p_tt_sync.add_argument("--pages", type=int, default=1, help="Jumlah halaman yang ditarik")
+    p_tt_sync.set_defaults(func=cmd_tiktok_sync)
+
+    return parser
+
+
+def main() -> None:
+    config.setup_logging()
+    parser = build_parser()
+    args = parser.parse_args()
+    code = args.func(args)
+    sys.exit(code)
+
+
+if __name__ == "__main__":
+    main()

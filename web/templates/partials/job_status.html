@@ -1,0 +1,26 @@
+<div id="job-{{ job.id }}" class="card" 
+     {% if job.status in ['queued', 'running'] %}
+     hx-get="/jobs/{{ job.id }}" 
+     hx-trigger="every 2s" 
+     hx-swap="outerHTML"
+     {% endif %}>
+  <div style="display:flex; justify-content:space-between; align-items:center;">
+    <strong>Job #{{ job.id }} ({{ job.kind }})</strong>
+    <span class="badge badge-{{ job.status }}">{{ job.status }}</span>
+  </div>
+  <p style="margin-top:6px; font-size:0.875rem; color:var(--text-muted);">
+    {% if job.status == 'queued' %}
+      Sedang menunggu antrean...
+    {% elif job.status == 'running' %}
+      Sedang diproses di latar belakang...
+    {% elif job.status == 'done' %}
+      {{ job.message or 'Selesai.' }}
+      {% if job.product_id %}
+        <br><a href="/products/{{ job.product_id }}" class="btn btn-sm" style="margin-top:6px;">Lihat Produk &rarr;</a>
+      {% endif %}
+    {% elif job.status == 'failed' %}
+      <span style="color:#dc2626;">Gagal: {{ job.message }}</span>
+      <br><a href="/products/new" style="font-size:0.8rem; margin-top:4px; display:inline-block;">Coba tambah manual &rarr;</a>
+    {% endif %}
+  </p>
+</div>

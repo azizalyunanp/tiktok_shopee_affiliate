@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+  <div>
+    <h2>Daftar Produk Affiliate</h2>
+    <p style="font-size:0.875rem; color:var(--text-muted);">Kelola data produk dan status konten video TikTok.</p>
+  </div>
+  <form method="get" action="/" style="display:flex; gap:8px;">
+    <select name="status" class="form-control" style="width:auto;" onchange="this.form.submit()">
+      <option value="">Semua Status</option>
+      <option value="new" {% if current_status == 'new' %}selected{% endif %}>New</option>
+      <option value="prompted" {% if current_status == 'prompted' %}selected{% endif %}>Prompted</option>
+      <option value="video_done" {% if current_status == 'video_done' %}selected{% endif %}>Video Done</option>
+      <option value="posted" {% if current_status == 'posted' %}selected{% endif %}>Posted</option>
+    </select>
+    <input type="text" name="q" value="{{ q or '' }}" placeholder="Cari nama produk..." class="form-control" style="width:200px;">
+    <button type="submit" class="btn btn-secondary btn-sm">Cari</button>
+  </form>
+</div>
+
+<div class="card" style="padding:0;">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th style="width:60px;">Foto</th>
+          <th>Nama Produk</th>
+          <th>Harga</th>
+          <th>Terjual</th>
+          <th>Rating</th>
+          <th>Status</th>
+          <th>Versi</th>
+          <th>Aksi</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in products %}
+        <tr>
+          <td>
+            {% if p.thumbnail %}
+              <img src="/images/{{ p.id }}/{{ p.thumbnail.split('/')[-1] }}" class="thumbnail-sm" alt="Foto">
+            {% else %}
+              <div class="thumbnail-sm" style="display:flex;align-items:center;justify-content:center;font-size:0.7rem;color:#999;">No img</div>
+            {% endif %}
+          </td>
+          <td>
+            <a href="/products/{{ p.id }}" style="font-weight:600; text-decoration:none; color:var(--primary);">
+              {{ p.name }}
+            </a>
+            {% if p.shop_name %}
+              <div style="font-size:0.75rem; color:var(--text-muted);">{{ p.shop_name }}</div>
+            {% endif %}
+          </td>
+          <td>{% if p.price is not none %}Rp {{ "{:,}".format(p.price) }}{% else %}-{% endif %}</td>
+          <td>{{ p.sold or '-' }}</td>
+          <td>{{ p.rating or '-' }}</td>
+          <td><span class="badge badge-{{ p.status }}">{{ p.status }}</span></td>
+          <td>
+            {% if p.latest_version %}
+              <a href="/products/{{ p.id }}/prompts/{{ p.latest_version }}" style="font-size:0.8rem; font-weight:600;">v{{ p.latest_version }}</a>
+            {% else %}
+              -
+            {% endif %}
+          </td>
+          <td>
+            <a href="/products/{{ p.id }}" class="btn btn-secondary btn-sm">Detail</a>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="8" style="text-align:center; padding:24px; color:var(--text-muted);">
+            Belum ada produk. Silakan <a href="/products/new">tambah produk</a>.
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

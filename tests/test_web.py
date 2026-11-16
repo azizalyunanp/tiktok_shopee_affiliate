@@ -1,0 +1,208 @@
+from __future__ import annotations
+
+import io
+import json
+import time
+from pathlib import Path
+from unittest.mock import patch
+import pytest
+from fastapi.testclient import TestClient
+
+import config
+import db
+import services
+from web.app import app
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    db_file = tmp_path / "test_web.db"
+    img_dir = tmp_path / "images"
+    export_dir = tmp_path / "exports"
+    monkeypatch.setattr(config, "DB_PATH", db_file)
+    monkeypatch.setattr(config, "IMAGES_DIR", img_dir)
+    monkeypatch.setattr(config, "EXPORTS_DIR", export_dir)
+
+    db.init_db(db_file)
+    with TestClient(app) as tc:
+        yield tc
+
+
+def test_trending_page_and_import(client):
+    # 1. Page view
+    res = client.get("/trending")
+    assert res.status_code == 200
+    assert "Produk TikTok Sedang Booming" in res.text
+    assert "Skintific 5X Ceramide" in res.text
+
+    # 2. Import item
+    item_payload = json.dumps({
+        "item_id": "test_viral_item",
+        "name": "Serum Niacinamide Glowing Viral",
+        "price": 85000,
+        "sold": 15000,
+        "shop_name": "Glow Official",
+        "description": "Serum viral mencerahkan wajah",
+        "url": "https://shop.tiktok.com/view/product/test_viral_item",
+    })
+    res_import = client.post("/trending/import", data={"item_json": item_payload})
+    assert res_import.status_code == 200
+    assert "berhasil diimpor" in res_import.text
+    assert "Buka Produk" in res_import.text
+
+
+def test_reject_unauthorized_host(client):
+    res = client.get("/", headers={"host": "evil-domain.com"})
+    assert res.status_code == 400
+    assert "Akses ditolak" in res.text
+
+
+def test_index_page_empty_and_populated(client):
+    res = client.get("/")
+    assert res.status_code == 200
+    assert "Daftar Produk Affiliate" in res.text
+
+    # Tambah produk lewat services
+    prod_id = services.add_manual_product({"name": "Produk Web Test", "price": 50000}, [])
+    res2 = client.get("/")
+    assert res2.status_code == 200
+    assert "Produk Web Test" in res2.text
+
+
+def test_add_manual_product_with_image(client):
+    fake_img = io.BytesIO(b"fake image bytes")
+    files = {"images": ("test.jpg", fake_img, "image/jpeg")}
+    data = {
+        "name": "Kemeja Kantor Formal",
+        "price": 120000,
+        "price_before": 180000,
+        "sold": 250,
+        "rating": 4.8,
+        "shop_name": "Fashion Store",
+        "description": "Kemeja bahan katun sejuk.",
+    }
+
+    res = client.post("/products/new/manual", data=data, files=files, follow_redirects=False)
+    assert res.status_code == 303
+    redirect_url = res.headers["location"]
+    assert "/products/" in redirect_url
+
+    detail_res = client.get(redirect_url)
+    assert detail_res.status_code == 200
+    assert "Kemeja Kantor Formal" in detail_res.text
+
+
+def test_toggle_checklist_step(client):
+    prod_id = services.add_manual_product({"name": "Barang Checklist", "price": 30000}, [])
+
+    # Toggle clips
+    res = client.post(f"/products/{prod_id}/checklist/clips")
+    assert res.status_code == 200
+    assert "checked" in res.text
+
+    # Toggle edited -> video_done
+    res2 = client.post(f"/products/{prod_id}/checklist/edited")
+    assert res2.status_code == 200
+    assert "badge-video_done" in res2.text
+
+    # Toggle uploaded -> posted
+    res3 = client.post(f"/products/{prod_id}/checklist/uploaded")
+    assert res3.status_code == 200
+    assert "badge-posted" in res3.text
+
+
+def test_image_route_and_path_traversal(client, tmp_path):
+    prod_id = 42
+    target_dir = config.IMAGES_DIR / str(prod_id)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    img_file = target_dir / "01.jpg"
+    img_file.write_bytes(b"valid image")
+
+    # 1. Valid request
+    res = client.get(f"/images/{prod_id}/01.jpg")
+    assert res.status_code == 200
+    assert res.content == b"valid image"
+
+    # 2. Path traversal attempt
+    res_traversal = client.get(f"/images/{prod_id}/../../etc/passwd")
+    assert res_traversal.status_code in (400, 403, 404)
+
+
+def test_generate_job_and_prompt_view(client):
+    prod_id = services.add_manual_product({"name": "Earphone AI", "price": 99000}, [])
+
+    plan = {
+        "product_id": prod_id,
+        "video_title": "Earphone Canggih",
+        "aspect_ratio": "9:16",
+        "total_duration_sec": 24,
+        "hook": "Masih pakai kabel kusut?",
+        "scenes": [
+            {
+                "scene_no": 1,
+                "duration_sec": 6,
+                "visual_type": "ai_clip",
+                "reference_image": None,
+                "flow_prompt": "Cinematic shot of earbuds, vertical 9:16",
+                "camera_motion": "slow zoom in",
+                "on_screen_text": "Earphone Canggih",
+                "voiceover": "Ini dia earphone canggih.",
+            },
+            {
+                "scene_no": 2,
+                "duration_sec": 6,
+                "visual_type": "ai_clip",
+                "reference_image": None,
+                "flow_prompt": "Hands working on laptop, vertical 9:16",
+                "camera_motion": "static shot",
+                "on_screen_text": "Tahan Seharian",
+                "voiceover": "Baterai tahan seharian.",
+            },
+            {
+                "scene_no": 3,
+                "duration_sec": 6,
+                "visual_type": "ai_clip",
+                "reference_image": None,
+                "flow_prompt": "Desk setup ambient light, vertical 9:16",
+                "camera_motion": "pan left",
+                "on_screen_text": "Terlaris",
+                "voiceover": "Sudah terjual ribuan.",
+            },
+            {
+                "scene_no": 4,
+                "duration_sec": 6,
+                "visual_type": "ai_clip",
+                "reference_image": None,
+                "flow_prompt": "Smartphone on desk, vertical 9:16",
+                "camera_motion": "tilt down",
+                "on_screen_text": "Beli Sekarang",
+                "voiceover": "Klik keranjang sekarang.",
+            },
+        ],
+        "voiceover_full": "Ini dia earphone canggih. Baterai tahan seharian. Sudah terjual ribuan. Klik keranjang sekarang.",
+        "caption": "Earphone canggih tanpa kabel!",
+        "hashtags": ["#earphone"],
+        "cta": "Beli sekarang!",
+        "disclosure": {"ai_generated": True, "affiliate": True},
+        "claims_used": [],
+    }
+
+    with patch("generator.generate_video_plan", return_value=plan):
+        # Trigger generate
+        gen_res = client.post(f"/products/{prod_id}/generate", data={"style": "santai", "duration": 24})
+        assert gen_res.status_code == 200
+
+        # Wait for worker thread to finish job
+        time.sleep(0.3)
+
+        # Prompt view
+        view_res = client.get(f"/products/{prod_id}/prompts/1")
+        assert view_res.status_code == 200
+        assert "Masih pakai kabel kusut?" in view_res.text
+        assert 'data-copy="Masih pakai kabel kusut?"' in view_res.text
+
+        # JSON download
+        json_res = client.get(f"/products/{prod_id}/prompts/1.json")
+        assert json_res.status_code == 200
+        data = json.loads(json_res.content)
+        assert data["video_title"] == "Earphone Canggih"

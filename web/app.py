@@ -1,0 +1,377 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Request, Form, UploadFile, File, HTTPException, status
+from fastapi.responses import HTMLResponse, RedirectResponse, Response, FileResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+import config
+import db
+import jobs
+from models import ValidationError
+import services
+
+from contextlib import asynccontextmanager
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    config.setup_logging()
+    db.init_db()
+    db.reset_interrupted_jobs()
+    yield
+
+app = FastAPI(title="Bot Affiliate Video Prompt", lifespan=lifespan)
+
+BASE_DIR = Path(__file__).parent
+TEMPLATES_DIR = BASE_DIR / "templates"
+STATIC_DIR = BASE_DIR / "static"
+
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+
+@app.middleware("http")
+async def host_validation_middleware(request: Request, call_next: Any) -> Response:
+    host_header = request.headers.get("host", "").split(":")[0].lower()
+    allowed_hosts = {"127.0.0.1", "localhost", "testserver"}
+    if host_header not in allowed_hosts:
+        return Response(content="Akses ditolak: host tidak diizinkan.", status_code=400)
+    return await call_next(request)
+
+
+@app.get("/", response_class=HTMLResponse)
+def index(request: Request, status: str | None = None, q: str | None = None) -> HTMLResponse:
+    products = services.list_products(status=status, q=q)
+    return templates.TemplateResponse(
+        request=request,
+        name="products_list.html",
+        context={
+            "products": products,
+            "current_status": status,
+            "q": q,
+        },
+    )
+
+
+@app.get("/trending", response_class=HTMLResponse)
+def trending_products(
+    request: Request,
+    category: str = "all",
+    q: str | None = None,
+    page: int = 1,
+    per_page: int = 10,
+) -> HTMLResponse:
+    import tiktok
+
+    per_page = max(5, min(per_page, 50))
+    items, total_count = tiktok.fetch_trending_paged(
+        region="ID", category=category, q=q, page=page, per_page=per_page
+    )
+    categories = tiktok.get_available_categories()
+    counts_map = tiktok.get_category_counts()
+
+    total_pages = max(1, (total_count + per_page - 1) // per_page)
+    current_page = max(1, min(page, total_pages))
+    has_prev = current_page > 1
+    has_next = current_page < total_pages
+    start_item = (current_page - 1) * per_page + 1 if total_count > 0 else 0
+    end_item = min(current_page * per_page, total_count)
+    has_session = tiktok.has_tiktok_session()
+
+    def get_category_count(cat_val: str) -> int:
+        return counts_map.get(cat_val, 0)
+
+    return templates.TemplateResponse(
+        request=request,
+        name="trending.html",
+        context={
+            "items": items,
+            "categories": categories,
+            "current_category": category,
+            "q": q,
+            "get_category_count": get_category_count,
+            "page": current_page,
+            "per_page": per_page,
+            "total_count": total_count,
+            "total_pages": total_pages,
+            "has_prev": has_prev,
+            "has_next": has_next,
+            "prev_page": current_page - 1,
+            "next_page": current_page + 1,
+            "start_item": start_item,
+            "end_item": end_item,
+            "has_session": has_session,
+        },
+    )
+
+
+@app.post("/trending/import", response_class=HTMLResponse)
+def import_trending(request: Request, item_json: str = Form(...)) -> HTMLResponse:
+    import tiktok
+
+    try:
+        item = json.loads(item_json)
+        prod_id = tiktok.import_trending_product(item)
+        return HTMLResponse(
+            f"""
+            <tr style="background:#f0fdf4;">
+              <td colspan="6" style="padding:12px; color:#15803d; font-weight:600;">
+                ✓ Produk <strong>{item.get('name')}</strong> berhasil diimpor ke antrean database (ID: #{prod_id})!
+              </td>
+              <td style="padding:12px;">
+                <a href="/products/{prod_id}" class="btn btn-sm">Buka Produk &rarr;</a>
+              </td>
+            </tr>
+            """
+        )
+    except Exception as e:
+        return HTMLResponse(
+            f"""
+            <tr style="background:#fef2f2;">
+              <td colspan="7" style="padding:12px; color:#b91c1c;">
+                Gagal mengimpor: {e}
+              </td>
+            </tr>
+            """
+        )
+
+
+@app.get("/products/new", response_class=HTMLResponse)
+def new_product_form(request: Request) -> HTMLResponse:
+    return templates.TemplateResponse(request=request, name="product_new.html", context={})
+
+
+@app.post("/products/new/urls", response_class=HTMLResponse)
+def create_scrape_jobs(request: Request, urls: str = Form(...)) -> HTMLResponse:
+    url_list = [line.strip() for line in urls.splitlines() if line.strip()]
+    if not url_list:
+        return HTMLResponse("<div class='alert-banner' style='color:red;'>Tidak ada URL yang dimasukkan.</div>")
+
+    rendered_jobs: list[str] = []
+    for u in url_list:
+        job_id = jobs.submit(
+            kind="scrape",
+            fn=services.ingest_url,
+            payload={"url": u},
+        )
+        job_record = jobs.get(job_id)
+        html = templates.get_template("partials/job_status.html").render(
+            {"request": request, "job": job_record}
+        )
+        rendered_jobs.append(html)
+
+    return HTMLResponse("\n".join(rendered_jobs))
+
+
+@app.post("/products/new/manual")
+async def create_manual_product(
+    name: str = Form(...),
+    price: int | None = Form(None),
+    price_before: int | None = Form(None),
+    sold: int | None = Form(None),
+    rating: float | None = Form(None),
+    shop_name: str | None = Form(None),
+    description: str | None = Form(None),
+    images: list[UploadFile] = File(default_factory=list),
+) -> RedirectResponse:
+    allowed_exts = {".jpg", ".jpeg", ".png", ".webp"}
+    max_size = 10 * 1024 * 1024  # 10 MB
+
+    saved_temp_paths: list[Path] = []
+    temp_dir = config.DATA_DIR / "temp_uploads"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+
+    for idx, img in enumerate(images):
+        if not img.filename:
+            continue
+        ext = Path(img.filename).suffix.lower()
+        if ext not in allowed_exts:
+            raise HTTPException(status_code=400, detail=f"Ekstensi file {img.filename} tidak didukung.")
+
+        content = await img.read()
+        if len(content) > max_size:
+            raise HTTPException(status_code=400, detail=f"Ukuran file {img.filename} melebihi batas 10MB.")
+
+        tmp_file = temp_dir / f"upload_{idx}{ext}"
+        tmp_file.write_bytes(content)
+        saved_temp_paths.append(tmp_file)
+
+    try:
+        product_id = services.add_manual_product(
+            data={
+                "name": name,
+                "price": price,
+                "price_before": price_before,
+                "sold": sold,
+                "rating": rating,
+                "shop_name": shop_name,
+                "description": description,
+            },
+            image_paths=saved_temp_paths,
+        )
+    finally:
+        for p in saved_temp_paths:
+            try:
+                p.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    return RedirectResponse(url=f"/products/{product_id}", status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.get("/products/{product_id}", response_class=HTMLResponse)
+def product_detail(request: Request, product_id: int) -> HTMLResponse:
+    prod = services.get_product(product_id)
+    if not prod:
+        raise HTTPException(status_code=404, detail="Produk tidak ditemukan")
+
+    return templates.TemplateResponse(
+        request=request,
+        name="product_detail.html",
+        context={"product": prod},
+    )
+
+
+@app.post("/products/{product_id}/affiliate", response_class=HTMLResponse)
+def save_affiliate(request: Request, product_id: int, affiliate_url: str = Form(...)) -> HTMLResponse:
+    services.set_affiliate(product_id, affiliate_url)
+    prod = services.get_product(product_id)
+    return HTMLResponse(
+        f"""
+        <form hx-post="/products/{product_id}/affiliate" hx-swap="outerHTML" style="margin-top:16px;">
+          <div class="form-group">
+            <label for="affiliate_url">Link Affiliate Shopee <span style="color:#16a34a; font-weight:normal;">✓ Tersimpan</span></label>
+            <div style="display:flex; gap:8px;">
+              <input type="url" name="affiliate_url" id="affiliate_url" class="form-control"
+                     value="{prod.get('affiliate_url') or ''}" placeholder="https://shope.ee/..." required>
+              <button type="submit" class="btn btn-secondary">Simpan Link</button>
+            </div>
+          </div>
+        </form>
+        """
+    )
+
+
+@app.post("/products/{product_id}/generate", response_class=HTMLResponse)
+def trigger_generate_job(
+    request: Request,
+    product_id: int,
+    style: str = Form("santai"),
+    duration: int = Form(24),
+) -> HTMLResponse:
+    job_id = jobs.submit(
+        kind="generate",
+        fn=services.generate_prompt,
+        payload={"product_id": product_id, "style": style, "duration": duration},
+    )
+    job_record = jobs.get(job_id)
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/job_status.html",
+        context={"job": job_record},
+    )
+
+
+@app.get("/jobs/{job_id}", response_class=HTMLResponse)
+def get_job_status(request: Request, job_id: int) -> Response:
+    job_record = jobs.get(job_id)
+    if not job_record:
+        raise HTTPException(status_code=404, detail="Job tidak ditemukan")
+
+    # If job finished successfully and it's a generate job, redirect client to the new prompt view
+    if job_record.get("status") == "done" and job_record.get("kind") == "generate":
+        prod_id = job_record.get("product_id")
+        latest = services.get_prompt(prod_id)
+        if latest:
+            version = latest["version"]
+            response = templates.TemplateResponse(
+                request=request,
+                name="partials/job_status.html",
+                context={"job": job_record},
+            )
+            response.headers["HX-Redirect"] = f"/products/{prod_id}/prompts/{version}"
+            return response
+
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/job_status.html",
+        context={"job": job_record},
+    )
+
+
+@app.get("/products/{product_id}/prompts/{version}.json")
+def download_prompt_json(product_id: int, version: int) -> Response:
+    prompt_rec = services.get_prompt(product_id, version=version)
+    if not prompt_rec:
+        raise HTTPException(status_code=404, detail="Prompt tidak ditemukan")
+
+    content = json.dumps(prompt_rec["plan"], indent=2, ensure_ascii=False)
+    return Response(
+        content=content,
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="product_{product_id}_v{version}.json"'},
+    )
+
+
+@app.get("/products/{product_id}/prompts/{version}", response_class=HTMLResponse)
+def view_prompt(request: Request, product_id: int, version: int) -> HTMLResponse:
+    prod = services.get_product(product_id)
+    if not prod:
+        raise HTTPException(status_code=404, detail="Produk tidak ditemukan")
+
+    prompt_rec = services.get_prompt(product_id, version=version)
+    if not prompt_rec:
+        raise HTTPException(status_code=404, detail=f"Prompt versi {version} tidak ditemukan")
+
+    return templates.TemplateResponse(
+        request=request,
+        name="prompt_view.html",
+        context={
+            "product": prod,
+            "prompt_rec": prompt_rec,
+            "plan": prompt_rec["plan"],
+        },
+    )
+
+
+@app.post("/products/{product_id}/checklist/{step}", response_class=HTMLResponse)
+def toggle_checklist_step(request: Request, product_id: int, step: str) -> HTMLResponse:
+    prod = services.get_product(product_id)
+    if not prod:
+        raise HTTPException(status_code=404, detail="Produk tidak ditemukan")
+
+    current_done = prod.get("checklist", {}).get(step, False)
+    new_state = not current_done
+    res = services.toggle_checklist(product_id, step, new_state)
+
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/checklist.html",
+        context={
+            "product_id": product_id,
+            "checklist": res["checklist"],
+            "status": res["status"],
+        },
+    )
+
+
+@app.get("/images/{product_id}/{filename}")
+def serve_image(product_id: int, filename: str) -> FileResponse:
+    base_dir = config.IMAGES_DIR.resolve()
+    target_path = (config.IMAGES_DIR / str(product_id) / filename).resolve()
+
+    try:
+        # Prevent path traversal: ensure target_path is inside base_dir
+        if not target_path.is_relative_to(base_dir):
+            raise HTTPException(status_code=403, detail="Akses ditolak")
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Akses ditolak")
+
+    if not target_path.exists() or not target_path.is_file():
+        raise HTTPException(status_code=404, detail="Gambar tidak ditemukan")
+
+    return FileResponse(path=str(target_path))

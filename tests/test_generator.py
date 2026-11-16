@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+import json
+from unittest.mock import MagicMock
+import pytest
+from models import GenerationError
+import db
+import services
+import generator
+
+
+@pytest.fixture
+def test_db_path(tmp_path):
+    p = tmp_path / "test.db"
+    db.init_db(p)
+    return p
+
+
+@pytest.fixture
+def sample_valid_plan():
+    return {
+        "product_id": 1,
+        "video_title": "Earphone Bluetooth Bass Mantap",
+        "aspect_ratio": "9:16",
+        "total_duration_sec": 24,
+        "hook": "Masih pakai earphone kabel ribet begini?",
+        "scenes": [
+            {
+                "scene_no": 1,
+                "duration_sec": 6,
+                "visual_type": "product_photo",
+                "reference_image": "01.jpg",
+                "flow_prompt": "Close-up cinematic shot of earbuds on dark background, vertical 9:16",
+                "camera_motion": "slow zoom in",
+                "on_screen_text": "Earphone Bluetooth",
+                "voiceover": "Ini dia earphone bluetooth dengan bass mantap.",
+            },
+            {
+                "scene_no": 2,
+                "duration_sec": 6,
+                "visual_type": "ai_clip",
+                "reference_image": None,
+                "flow_prompt": "Hands working on laptop desk setup, vertical 9:16",
+                "camera_motion": "static shot",
+                "on_screen_text": "Baterai 24 Jam",
+                "voiceover": "Baterainya tahan sampai 24 jam pemakaian.",
+            },
+            {
+                "scene_no": 3,
+                "duration_sec": 6,
+                "visual_type": "product_photo",
+                "reference_image": "01.jpg",
+                "flow_prompt": "Macro details of charging case, vertical 9:16",
+                "camera_motion": "slow pan right",
+                "on_screen_text": "Terjual 3400 Unit",
+                "voiceover": "Sudah terjual lebih dari 3000 unit di marketplace.",
+            },
+            {
+                "scene_no": 4,
+                "duration_sec": 6,
+                "visual_type": "ai_clip",
+                "reference_image": None,
+                "flow_prompt": "Cozy room ambient light, vertical 9:16",
+                "camera_motion": "slow tilt down",
+                "on_screen_text": "Cek Keranjang Kuning",
+                "voiceover": "Yuk langsung klik keranjang kuning sekarang.",
+            },
+        ],
+        "voiceover_full": "Ini dia earphone bluetooth dengan bass mantap. Baterainya tahan sampai 24 jam pemakaian. Sudah terjual lebih dari 3000 unit di marketplace. Yuk langsung klik keranjang kuning sekarang.",
+        "caption": "Earphone bluetooth wireless bass mantap!",
+        "hashtags": ["#earphone", "#bluetooth"],
+        "cta": "Klik keranjang kuning sekarang!",
+        "disclosure": {"ai_generated": True, "affiliate": True},
+        "claims_used": [
+            {"claim": "baterai 24 jam", "source_field": "description"},
+            {"claim": "terjual 3400", "source_field": "sold"},
+        ],
+    }
+
+
+def make_mock_client(responses: list[str]):
+    mock_client = MagicMock()
+    mock_messages = MagicMock()
+
+    side_effects = []
+    for r in responses:
+        msg = MagicMock()
+        block = MagicMock()
+        block.text = r
+        msg.content = [block]
+        side_effects.append(msg)
+
+    mock_messages.create.side_effect = side_effects
+    mock_client.messages = mock_messages
+    return mock_client
+
+
+def test_generate_video_plan_success(sample_valid_plan):
+    resp_text = json.dumps(sample_valid_plan)
+    client = make_mock_client([resp_text])
+
+    prod = {"id": 1, "name": "Earphone TWS", "price": 100000, "sold": 3400, "description": "Baterai 24 jam"}
+    plan = generator.generate_video_plan(prod, ["01.jpg"], style="santai", duration=24, client=client)
+    assert plan["video_title"] == "Earphone Bluetooth Bass Mantap"
+    assert client.messages.create.call_count == 1
+
+
+def test_generate_retry_on_invalid_then_succeed(sample_valid_plan):
+    # Percobaan 1: invalid aspect_ratio
+    invalid_plan = dict(sample_valid_plan)
+    invalid_plan["aspect_ratio"] = "16:9"
+
+    # Percobaan 2: valid plan
+    client = make_mock_client([json.dumps(invalid_plan), json.dumps(sample_valid_plan)])
+
+    prod = {"id": 1, "name": "Earphone TWS", "price": 100000, "sold": 3400, "description": "Baterai 24 jam"}
+    plan = generator.generate_video_plan(prod, ["01.jpg"], style="santai", duration=24, client=client)
+    assert plan["aspect_ratio"] == "9:16"
+    assert client.messages.create.call_count == 2
+
+
+def test_generate_exhausts_retries_and_raises(sample_valid_plan):
+    # Selalu invalid
+    invalid_plan = dict(sample_valid_plan)
+    invalid_plan["aspect_ratio"] = "16:9"
+
+    client = make_mock_client([
+        json.dumps(invalid_plan),
+        json.dumps(invalid_plan),
+        json.dumps(invalid_plan),
+    ])
+
+    prod = {"id": 1, "name": "Earphone TWS", "price": 100000, "sold": 3400, "description": "Baterai 24 jam"}
+    with pytest.raises(GenerationError) as exc_info:
+        generator.generate_video_plan(prod, ["01.jpg"], style="santai", duration=24, client=client)
+    assert "gagal setelah 2 retry" in str(exc_info.value).lower()
+
+
+def test_generate_for_product_integration(test_db_path, sample_valid_plan, tmp_path):
+    img = tmp_path / "01.jpg"
+    img.write_bytes(b"dummy image")
+    prod_id = services.add_manual_product(
+        {"name": "Earphone TWS", "price": 100000, "sold": 3400, "description": "Baterai 24 jam"},
+        [img],
+        db_path=test_db_path,
+    )
+    client = make_mock_client([json.dumps(sample_valid_plan)])
+
+    v1 = generator.generate_for_product(
+        prod_id, style="santai", duration=24, db_path=test_db_path, client=client
+    )
+    assert v1 == 1
+
+    prod = services.get_product(prod_id, db_path=test_db_path)
+    assert prod["status"] == "prompted"
+    assert len(prod["prompts"]) == 1
+
+    # Second generate -> version 2
+    client2 = make_mock_client([json.dumps(sample_valid_plan)])
+    v2 = generator.generate_for_product(
+        prod_id, style="storytelling", duration=24, db_path=test_db_path, client=client2
+    )
+    assert v2 == 2
+    prod_after = services.get_product(prod_id, db_path=test_db_path)
+    assert len(prod_after["prompts"]) == 2

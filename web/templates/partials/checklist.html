@@ -1,0 +1,36 @@
+<div id="checklist-card" class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+    <h3>Checklist Produksi</h3>
+    <span class="badge badge-{{ status }}">{{ status }}</span>
+  </div>
+  <div class="checklist-group">
+    <label class="check-item">
+      <input type="checkbox" {% if checklist.get('clips') %}checked{% endif %}
+             hx-post="/products/{{ product_id }}/checklist/clips"
+             hx-target="#checklist-card"
+             hx-swap="outerHTML">
+      Klip Selesai
+    </label>
+    <label class="check-item">
+      <input type="checkbox" {% if checklist.get('voiceover') %}checked{% endif %}
+             hx-post="/products/{{ product_id }}/checklist/voiceover"
+             hx-target="#checklist-card"
+             hx-swap="outerHTML">
+      Voice Over
+    </label>
+    <label class="check-item">
+      <input type="checkbox" {% if checklist.get('edited') %}checked{% endif %}
+             hx-post="/products/{{ product_id }}/checklist/edited"
+             hx-target="#checklist-card"
+             hx-swap="outerHTML">
+      Diedit (Video Done)
+    </label>
+    <label class="check-item">
+      <input type="checkbox" {% if checklist.get('uploaded') %}checked{% endif %}
+             hx-post="/products/{{ product_id }}/checklist/uploaded"
+             hx-target="#checklist-card"
+             hx-swap="outerHTML">
+      Diupload (Posted)
+    </label>
+  </div>
+</div>

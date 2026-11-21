@@ -265,11 +265,14 @@ def cmd_kalodata_import(args: argparse.Namespace) -> int:
 def cmd_serve(args: argparse.Namespace) -> int:
     try:
         import uvicorn
-        from web.app import app
 
         port = args.port or config.WEB_PORT
         print(f"Menjalankan web UI di http://127.0.0.1:{port}")
-        uvicorn.run(app, host="127.0.0.1", port=port, log_level="info")
+        if getattr(args, "reload", False):
+            uvicorn.run("web.app:app", host="127.0.0.1", port=port, reload=True, log_level="info")
+        else:
+            from web.app import app
+            uvicorn.run(app, host="127.0.0.1", port=port, log_level="info")
         return 0
     except ImportError:
         print("Modul web belum tersedia (Milestone 4).", file=sys.stderr)
@@ -348,6 +351,7 @@ def build_parser() -> argparse.ArgumentParser:
     # serve
     p_serve = subparsers.add_parser("serve", help="Jalankan Web UI lokal")
     p_serve.add_argument("--port", type=int, help="Port web server (default 8000)")
+    p_serve.add_argument("--reload", action="store_true", help="Auto reload on code change")
     p_serve.set_defaults(func=cmd_serve)
 
     # tiktok-login

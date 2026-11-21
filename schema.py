@@ -4,12 +4,40 @@ import re
 from typing import Any
 
 BANNED_PHRASES: list[str] = [
+    # Testimoni palsu / pengalaman fiktif
     "sudah kupakai",
     "sudah aku pakai",
+    "aku coba sendiri",
+    "pengalaman pribadiku",
     "aku coba",
+    # Klaim medis / kesehatan berlebihan (overclaim)
+    "dapat menyembuhkan",
+    "bisa menyembuhkan",
+    "pasti menyembuhkan",
     "terbukti menyembuhkan",
+    "menyembuhkan penyakit",
+    "mengobati penyakit",
+    "pasti sembuh",
+    "dijamin sembuh",
+    "obat mujarab",
+    # Klaim kecantikan / hasil instan berlebihan
+    "dapat mencerahkan",
+    "bisa mencerahkan",
+    "pasti mencerahkan",
+    "memutihkan instan",
+    "langsung putih",
+    "cepat putih",
+    "putih permanen",
+    "langsung glowing",
+    "pasti glowing",
+    # Klaim bombastis / garansi mutlak
+    "dijamin 100%",
+    "100% ampuh",
+    "pasti manjur",
     "paling bagus se-indonesia",
     "paling bagus seindonesia",
+    "nomor 1 di dunia",
+    "tanpa efek samping",
 ]
 
 FACELESS_BANNED_TERMS: list[str] = [
@@ -123,13 +151,27 @@ def validate_plan(
         if _word_count(ost) > 8:
             errors.append(f"on_screen_text scene #{idx} maksimal 8 kata, didapat {_word_count(ost)} kata.")
 
-        flow_prompt = str(scene.get("flow_prompt", "")).lower()
-        if not flow_prompt:
+        flow_raw = scene.get("flow_prompt")
+        if not flow_raw:
             errors.append(f"flow_prompt scene #{idx} tidak boleh kosong.")
         else:
+            if isinstance(flow_raw, dict):
+                if not any(flow_raw.values()):
+                    errors.append(f"flow_prompt scene #{idx} tidak boleh berupa objek kosong.")
+                text_to_check = " ".join(
+                    str(v)
+                    for k, v in flow_raw.items()
+                    if k not in ("negative_prompt", "faceless", "concept")
+                ).lower()
+            else:
+                text_to_check = str(flow_raw).lower()
+                text_to_check = re.sub(r"\bno\s+(?:human\s+)?faces?\b", "", text_to_check)
+
             for term in FACELESS_BANNED_TERMS:
-                if re.search(r"\b" + re.escape(term) + r"\b", flow_prompt):
-                    errors.append(f"flow_prompt scene #{idx} melanggar aturan faceless (ditemukan '{term}'). Dilarang menampilkan wajah/orang jelas.")
+                if re.search(r"\b" + re.escape(term) + r"\b", text_to_check):
+                    errors.append(
+                        f"flow_prompt scene #{idx} melanggar aturan faceless (ditemukan '{term}'). Dilarang menampilkan wajah/orang jelas."
+                    )
                     break
 
         vo = str(scene.get("voiceover", ""))

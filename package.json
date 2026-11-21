@@ -1,0 +1,12 @@
+{
+  "name": "bot-affiliate",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bot Affiliate: Shopee & TikTok Shop to Faceless Video Prompts",
+  "scripts": {
+    "dev": "if [ -d .venv ]; then .venv/bin/python main.py serve; else python main.py serve; fi",
+    "start": "if [ -d .venv ]; then .venv/bin/python main.py serve; else python main.py serve; fi",
+    "serve": "if [ -d .venv ]; then .venv/bin/python main.py serve; else python main.py serve; fi",
+    "test": "if [ -d .venv ]; then .venv/bin/pytest -q; else pytest -q; fi"
+  }
+}

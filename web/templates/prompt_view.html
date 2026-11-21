@@ -35,26 +35,35 @@
   <p style="font-size:1.05rem; font-weight:600; color:var(--primary);">"{{ plan.hook }}"</p>
 
   {% set all_flow_prompts = [] %}
+  {% set all_flow_prompts_json = [] %}
   {% for sc in plan.scenes %}
-    {% set _ = all_flow_prompts.append("Scene " ~ sc.scene_no ~ " (" ~ sc.duration_sec ~ "s): " ~ sc.flow_prompt) %}
+    {% set fp_str = sc.flow_prompt | tojson(indent=2) if sc.flow_prompt is mapping else sc.flow_prompt %}
+    {% set _ = all_flow_prompts.append("Scene " ~ sc.scene_no ~ " (" ~ sc.duration_sec ~ "s):\n" ~ fp_str) %}
+    {% set _ = all_flow_prompts_json.append({"scene_no": sc.scene_no, "duration_sec": sc.duration_sec, "visual_type": sc.visual_type, "reference_image": sc.reference_image, "flow_prompt": sc.flow_prompt}) %}
   {% endfor %}
-  <div style="margin-top:14px;">
+  <div style="margin-top:14px; display:flex; gap:10px; flex-wrap:wrap;">
     <button type="button" class="btn btn-sm" data-copy="{{ '\n\n'.join(all_flow_prompts) }}">
       📋 Copy Semua Flow Prompt
+    </button>
+    <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ all_flow_prompts_json | tojson(indent=2) }}">
+      { } Copy Semua Format JSON
     </button>
   </div>
 </div>
 
 <!-- Scenes List -->
-<h3 style="margin:20px 0 12px 0;">Daftar Scene Video ({{ plan.scenes|length }} Scene)</h3>
+<h3 style="margin:20px 0 12px 0;">Daftar Scene Video ({{ plan.scenes|length }} Scene) <span style="font-size:0.75rem; font-weight:normal; color:#16a34a; background:#dcfce7; padding:2px 8px; border-radius:12px; margin-left:8px;">✓ 100% Faceless Concept</span></h3>
 {% for sc in plan.scenes %}
+  {% set sc_fp = sc.flow_prompt | tojson(indent=2) if sc.flow_prompt is mapping else sc.flow_prompt %}
   <div class="scene-card">
     <div class="scene-left">
       <div style="font-weight:700; font-size:0.85rem; margin-bottom:6px;">
         Scene {{ sc.scene_no }} ({{ sc.duration_sec }}s)
       </div>
       {% if sc.visual_type == 'product_photo' and sc.reference_image %}
-        <img src="/images/{{ product.id }}/{{ sc.reference_image }}" class="thumbnail-md" alt="Ref Image">
+        <a href="/images/{{ product.id }}/{{ sc.reference_image }}" target="_blank" rel="noopener noreferrer" title="Buka foto referensi HD di tab baru">
+          <img src="/images/{{ product.id }}/{{ sc.reference_image }}" class="thumbnail-md" alt="Ref Image" style="cursor:zoom-in;">
+        </a>
         <div style="font-size:0.7rem; color:#16a34a; font-weight:600; margin-top:4px;">
           ✓ Pakai foto asli (tanpa generate)
         </div>
@@ -69,11 +78,11 @@
       <!-- Flow Prompt -->
       <div style="margin-bottom:8px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">
-          <span style="font-size:0.75rem; font-weight:700; color:var(--text-muted);">FLOW PROMPT (INGGRIS):</span>
-          <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ sc.flow_prompt }}">Copy</button>
+          <span style="font-size:0.75rem; font-weight:700; color:var(--text-muted);">FLOW PROMPT (JSON FORMAT):</span>
+          <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ sc_fp }}">Copy JSON</button>
         </div>
-        <div class="text-box" style="font-family:monospace; font-size:0.8rem; background:#f8fafc; border:1px solid var(--border); padding:6px; border-radius:4px;">
-          {{ sc.flow_prompt }}
+        <div class="text-box" style="font-family:monospace; font-size:0.8rem; background:#f8fafc; border:1px solid var(--border); padding:8px; border-radius:4px; white-space:pre-wrap; word-break:break-word;">
+          {{ sc_fp }}
         </div>
       </div>
 

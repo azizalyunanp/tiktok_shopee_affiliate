@@ -19,7 +19,7 @@ from logging.handlers import RotatingFileHandler
 CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "gemini-2.5-pro")
 SCRAPE_DELAY_MIN = float(os.getenv("SCRAPE_DELAY_MIN", "3"))
 SCRAPE_DELAY_MAX = float(os.getenv("SCRAPE_DELAY_MAX", "8"))
-MAX_IMAGES = int(os.getenv("MAX_IMAGES", "6"))
+MAX_IMAGES = int(os.getenv("MAX_IMAGES", "20"))
 WEB_PORT = int(os.getenv("WEB_PORT", "8000"))
 
 

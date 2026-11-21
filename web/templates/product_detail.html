@@ -15,10 +15,13 @@
 
 <!-- Gallery -->
 <div class="card">
-  <h3>Galeri Foto Produk</h3>
+  <h3>Galeri Foto Produk <span style="font-size:0.75rem; font-weight:normal; color:var(--text-muted);">(Klik foto untuk buka resolusi HD di tab baru)</span></h3>
   <div class="grid-gallery">
     {% for img in product.images %}
-      <img src="/images/{{ product.id }}/{{ img.local_path.split('/')[-1] }}" class="thumbnail-md" alt="Foto #{{ img.position }}">
+      {% set fname = img.local_path.replace('\\', '/').split('/')[-1] %}
+      <a href="/images/{{ product.id }}/{{ fname }}" target="_blank" rel="noopener noreferrer" title="Buka gambar HD di tab baru" style="display:inline-block; transition:transform 0.15s ease;">
+        <img src="/images/{{ product.id }}/{{ fname }}" class="thumbnail-md" alt="Foto #{{ img.position }}" style="cursor:zoom-in;">
+      </a>
     {% else %}
       <p style="font-size:0.875rem; color:var(--text-muted);">Belum ada foto tersimpan.</p>
     {% endfor %}

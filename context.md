@@ -10,6 +10,7 @@
 - `web/`: `app.py`, `templates/`, `static/`
 - `prompts/`: `video_plan_system.txt`
 - `tests/`: test suite and fixtures
+- `package.json`: scripts `dev`, `serve`, `test` for runners (OpenChamber)
 
 ## DB Schema
 - SQLite with `PRAGMA foreign_keys = ON`

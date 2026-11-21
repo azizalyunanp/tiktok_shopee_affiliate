@@ -148,6 +148,18 @@ def test_fail_banned_deceptive_phrases(valid_plan):
     assert any("kata/klaim terlarang" in e.lower() for e in errors)
 
 
+def test_fail_banned_overclaim_medical(valid_plan):
+    valid_plan["scenes"][0]["voiceover"] = "Produk herbal ini dapat menyembuhkan segala keluhan."
+    errors = validate_plan(valid_plan, available_images=["01.jpg", "02.jpg"], target_duration=24)
+    assert any("kata/klaim terlarang" in e.lower() for e in errors)
+
+
+def test_fail_banned_overclaim_brightening(valid_plan):
+    valid_plan["scenes"][0]["voiceover"] = "Lotion ini dapat mencerahkan dan memutihkan instan."
+    errors = validate_plan(valid_plan, available_images=["01.jpg", "02.jpg"], target_duration=24)
+    assert any("kata/klaim terlarang" in e.lower() for e in errors)
+
+
 def test_fail_faceless_violation(valid_plan):
     valid_plan["scenes"][0]["flow_prompt"] = "A smiling woman face looking directly into the camera in vertical 9:16"
     errors = validate_plan(valid_plan, available_images=["01.jpg", "02.jpg"], target_duration=24)

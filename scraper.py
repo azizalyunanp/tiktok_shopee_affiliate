@@ -76,6 +76,28 @@ def _extract_from_payload(payload: dict[str, Any]) -> ProductData:
             else:
                 image_urls.append(f"https://down-id.img.susercontent.com/file/{h}")
 
+    # Ekstrak foto varian (warna/tipe) dari tier_variations
+    tier_variations = item.get("tier_variations") or []
+    variant_lines: list[str] = []
+    for tv in tier_variations:
+        v_name = tv.get("name") or "Varian"
+        v_options = tv.get("options") or []
+        v_images = tv.get("images") or []
+        if v_options:
+            variant_lines.append(f"Varian {v_name.capitalize()}: {', '.join(v_options)}")
+        for opt_img in v_images:
+            if opt_img:
+                opt_url = opt_img if str(opt_img).startswith("http") else f"https://down-id.img.susercontent.com/file/{opt_img}"
+                if opt_url not in image_urls:
+                    image_urls.append(opt_url)
+
+    if variant_lines:
+        variant_summary = "\n".join(variant_lines)
+        if desc:
+            desc = f"{desc}\n\n--- [VARIAN PRODUK] ---\n{variant_summary}"
+        else:
+            desc = f"--- [VARIAN PRODUK] ---\n{variant_summary}"
+
     shop_id = str(item.get("shop_id")) if item.get("shop_id") else None
     item_id = str(item.get("item_id")) if item.get("item_id") else None
 
@@ -93,6 +115,98 @@ def _extract_from_payload(payload: dict[str, Any]) -> ProductData:
         shop_name=shop_name,
         image_urls=image_urls,
     )
+
+
+def _extract_from_html(html: str, shop_id: str, item_id: str) -> ProductData | None:
+    """Ekstrak data produk dari server-side rendered (SSR) HTML Shopee."""
+    import json
+    scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, re.DOTALL)
+    for s in scripts:
+        s_clean = s.strip()
+        if "initialState" in s_clean and "DOMAIN_PDP" in s_clean:
+            try:
+                data = json.loads(s_clean)
+                cached_map = (
+                    data.get("initialState", {})
+                    .get("DOMAIN_PDP", {})
+                    .get("data", {})
+                    .get("PDP_BFF_DATA", {})
+                    .get("cachedMap", {})
+                )
+                for key, val in cached_map.items():
+                    if isinstance(val, dict) and "item" in val:
+                        item = val["item"]
+                        name = item.get("name") or item.get("title")
+                        if not name:
+                            continue
+                        desc = item.get("description")
+                        images = item.get("images") or []
+                        image_urls = [
+                            f"https://down-id.img.susercontent.com/file/{img}"
+                            if not img.startswith("http")
+                            else img
+                            for img in images
+                            if img
+                        ]
+
+                        # Ekstrak foto dan nama varian (warna, model, ukuran)
+                        tier_variations = item.get("tier_variations") or []
+                        variant_lines: list[str] = []
+                        for tv in tier_variations:
+                            v_name = tv.get("name") or "Varian"
+                            v_options = tv.get("options") or []
+                            v_images = tv.get("images") or []
+                            if v_options:
+                                variant_lines.append(f"Varian {v_name.capitalize()}: {', '.join(v_options)}")
+                            for opt_img in v_images:
+                                if opt_img:
+                                    opt_url = (
+                                        opt_img
+                                        if str(opt_img).startswith("http")
+                                        else f"https://down-id.img.susercontent.com/file/{opt_img}"
+                                    )
+                                    if opt_url not in image_urls:
+                                        image_urls.append(opt_url)
+
+                        if variant_lines:
+                            variant_summary = "\n".join(variant_lines)
+                            if desc:
+                                desc = f"{desc}\n\n--- [VARIAN PRODUK] ---\n{variant_summary}"
+                            else:
+                                desc = f"--- [VARIAN PRODUK] ---\n{variant_summary}"
+
+                        raw_price = item.get("price") or item.get("price_min")
+                        price = _normalize_price(raw_price) if raw_price else None
+                        raw_price_before = item.get("price_before_discount")
+                        price_before = _normalize_price(raw_price_before) if raw_price_before else None
+                        sold = item.get("historical_sold") or item.get("sold")
+                        rating_star = item.get("item_rating", {}).get("rating_star")
+                        rating = float(rating_star) if rating_star is not None else None
+                        rating_count_raw = item.get("item_rating", {}).get("rating_count")
+                        rating_count = None
+                        if isinstance(rating_count_raw, list) and rating_count_raw:
+                            rating_count = int(rating_count_raw[0])
+                        elif isinstance(rating_count_raw, (int, float)):
+                            rating_count = int(rating_count_raw)
+
+                        shop_name = item.get("shop_name") or item.get("shop_location")
+                        return ProductData(
+                            source="shopee",
+                            name=name.strip(),
+                            shop_id=shop_id,
+                            item_id=item_id,
+                            price=price,
+                            price_before=price_before,
+                            sold=sold,
+                            rating=rating,
+                            rating_count=rating_count,
+                            description=desc.strip() if desc else None,
+                            shop_name=shop_name,
+                            image_urls=image_urls,
+                        )
+            except Exception:
+                pass
+    return None
 
 
 def scrape_product(url: str, headless: bool = True) -> ProductData:
@@ -113,6 +227,9 @@ def scrape_product(url: str, headless: bool = True) -> ProductData:
             args=["--disable-blink-features=AutomationControlled"],
         )
         page = browser_context.new_page()
+        page.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined });")
+        # Cegah client-side redirect ke verify traffic error saat headless
+        page.route("**/verify/traffic/error*", lambda route: route.abort())
 
         def handle_response(response: Response):
             try:
@@ -126,32 +243,37 @@ def scrape_product(url: str, headless: bool = True) -> ProductData:
 
         page.on("response", handle_response)
 
+        html_content = ""
         try:
             logger.info("Membuka halaman Shopee: %s", url)
-            page.goto(url, wait_until="networkidle", timeout=25000)
-            page.wait_for_timeout(2000)
+            page.goto(url, wait_until="domcontentloaded", timeout=20000)
+            page.wait_for_timeout(1500)
+            html_content = page.content()
         except Exception as e:
             logger.warning("Batas waktu navigasi tercapai atau error: %s", e)
-
-        # Check for captcha or login prompt
-        curr_url = page.url.lower()
-        if "login" in curr_url or "verify" in curr_url:
-            browser_context.close()
-            raise ScrapeError("Halaman Shopee meminta verifikasi login/captcha. Gunakan mode manual 'add-manual'.")
-
-        product_data: ProductData | None = None
-
-        # 1. Coba ekstrak dari captured API payloads
-        for payload in captured_payloads:
             try:
-                candidate = _extract_from_payload(payload)
-                if candidate.name:
-                    product_data = candidate
-                    break
+                html_content = page.content()
             except Exception:
                 pass
 
-        # 2. Fallback meta tag og:title, og:image, og:description
+        product_data: ProductData | None = None
+
+        # 1. Coba ekstrak dari SSR HTML (tercepat & paling andal)
+        if html_content:
+            product_data = _extract_from_html(html_content, shop_id, item_id)
+
+        # 2. Coba ekstrak dari captured API payloads
+        if not product_data or not product_data.name:
+            for payload in captured_payloads:
+                try:
+                    candidate = _extract_from_payload(payload)
+                    if candidate.name:
+                        product_data = candidate
+                        break
+                except Exception:
+                    pass
+
+        # 3. Fallback meta tag og:title, og:image, og:description
         if not product_data or not product_data.name:
             og_title = page.evaluate("() => document.querySelector('meta[property=\"og:title\"]')?.content") or ""
             og_desc = page.evaluate("() => document.querySelector('meta[property=\"og:description\"]')?.content") or ""
@@ -166,6 +288,12 @@ def scrape_product(url: str, headless: bool = True) -> ProductData:
                     description=og_desc.strip() if og_desc else None,
                     image_urls=[og_image] if og_image else [],
                 )
+
+        # Check for captcha or login prompt HANYA jika tidak ada data yang berhasil diekstrak
+        curr_url = page.url.lower()
+        if (not product_data or not product_data.name) and ("login" in curr_url or "verify" in curr_url):
+            browser_context.close()
+            raise ScrapeError("Halaman Shopee meminta verifikasi login/captcha. Gunakan mode manual 'add-manual'.")
 
         browser_context.close()
 

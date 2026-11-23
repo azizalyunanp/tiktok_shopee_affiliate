@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import logging
 from pathlib import Path
@@ -52,7 +53,70 @@ def _extract_json(text: str) -> dict[str, Any]:
     return json.loads(json_str)
 
 
-def _normalize_plan(plan: dict[str, Any], default_duration: int = 24) -> dict[str, Any]:
+def analyze_product_images(
+    image_paths: list[str | Path],
+    client: anthropic.Anthropic | None = None,
+    max_images: int = 3,
+) -> str:
+    """Analisis foto fisik produk dengan Vision untuk menghasilkan deskripsi visual presisi."""
+    if client is None:
+        client = anthropic.Anthropic(
+            api_key=config.get_anthropic_api_key(),
+            base_url=config.get_anthropic_base_url(),
+        )
+
+    content: list[dict[str, Any]] = []
+    loaded_count = 0
+
+    for p in image_paths[:max_images]:
+        path_obj = Path(p)
+        if not path_obj.exists() or path_obj.stat().st_size == 0:
+            continue
+        try:
+            b64_data = base64.b64encode(path_obj.read_bytes()).decode("utf-8")
+            ext = path_obj.suffix.lower()
+            media_type = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
+            content.append({
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": media_type,
+                    "data": b64_data,
+                },
+            })
+            loaded_count += 1
+        except Exception as e:
+            logger.warning("Gagal memuat gambar %s untuk vision: %s", path_obj, e)
+
+    if not loaded_count:
+        return ""
+
+    content.append({
+        "type": "text",
+        "text": (
+            "Analyze these real product photos strictly for video generation visual consistency. "
+            "List in 2-3 concise sentences: 1) Exact product form and packaging type (e.g. squeeze tube, cylinder pump bottle, jar, sachet, box, tumbler mug), "
+            "2) Primary body and cap colors/finish (matte, glossy, metallic), "
+            "3) Exact brand logo placement and visible prominent label text, "
+            "4) Physical proportions. Be strictly factual, no marketing fluff."
+        ),
+    })
+
+    try:
+        resp = client.messages.create(
+            model=config.CLAUDE_MODEL,
+            max_tokens=400,
+            messages=[{"role": "user", "content": content}],
+        )
+        return _extract_response_text(resp).strip()
+    except Exception as e:
+        logger.warning("Gagal menganalisis gambar dengan Vision: %s", e)
+        return ""
+
+
+def _normalize_plan(
+    plan: dict[str, Any], default_duration: int = 24, available_images: list[str] | None = None
+) -> dict[str, Any]:
     """Normalisasi alias kunci jika model menghasilkan variasi penamaan field."""
     if not isinstance(plan, dict):
         return plan
@@ -70,6 +134,10 @@ def _normalize_plan(plan: dict[str, Any], default_duration: int = 24) -> dict[st
 
     scenes = plan.get("scenes")
     if isinstance(scenes, list):
+        if scenes and available_images and isinstance(scenes[0], dict):
+            # Scene one uses uploaded photo directly; no AI package recreation.
+            scenes[0]["visual_type"] = "product_photo"
+            scenes[0]["reference_image"] = available_images[0]
         for idx, sc in enumerate(scenes, start=1):
             if not isinstance(sc, dict):
                 continue
@@ -81,6 +149,26 @@ def _normalize_plan(plan: dict[str, Any], default_duration: int = 24) -> dict[st
                 sc["visual_type"] = sc["type"]
             if "camera_motion" not in sc:
                 sc["camera_motion"] = "slow zoom in"
+
+            # Keep delivery copy self-contained: Flow JSON also carries narration and overlay.
+            flow_prompt = sc.get("flow_prompt")
+            if isinstance(flow_prompt, dict):
+                flow_prompt.setdefault("on_screen_text", sc.get("on_screen_text", ""))
+                flow_prompt.setdefault("voiceover", sc.get("voiceover", ""))
+                if sc.get("visual_type") == "product_photo" and sc.get("reference_image"):
+                    flow_prompt["reference_image"] = sc["reference_image"]
+                    flow_prompt["reference_image_instruction"] = (
+                        "Use the uploaded reference image as the exact source frame. Preserve the original product, "
+                        "packaging, brand, label, colors, proportions, printed text, and composition unchanged. "
+                        "Do not replace, redesign, reinterpret, or generate a different package. Only apply subtle "
+                        "camera movement and lighting; keep all label text legible and unchanged."
+                    )
+                elif sc.get("visual_type") == "ai_clip":
+                    flow_prompt.setdefault(
+                        "reference_image_instruction",
+                        "Use uploaded product reference as exact identity guide. Keep product packaging, brand, label, "
+                        "colors, proportions, and printed text unchanged; do not substitute another product.",
+                    )
 
     claims = plan.get("claims_used")
     if isinstance(claims, list):
@@ -110,12 +198,79 @@ def _normalize_plan(plan: dict[str, Any], default_duration: int = 24) -> dict[st
     return plan
 
 
+def generate_caption_options(
+    product: dict[str, Any],
+    client: anthropic.Anthropic | None = None,
+    count: int = 3,
+) -> list[dict[str, Any]]:
+    """Generate beberapa variasi caption TikTok untuk produk (cocok untuk upload massal)."""
+    if client is None:
+        client = anthropic.Anthropic(
+            api_key=config.get_anthropic_api_key(),
+            base_url=config.get_anthropic_base_url(),
+        )
+
+    product_facts = {
+        "name": product.get("name"),
+        "price": product.get("price"),
+        "price_before": product.get("price_before"),
+        "sold": product.get("sold"),
+        "rating": product.get("rating"),
+        "shop_name": product.get("shop_name"),
+        "description": product.get("description", "")[:1000],
+    }
+
+    prompt = (
+        f"DATA PRODUK:\n{json.dumps(product_facts, ensure_ascii=False, indent=2)}\n\n"
+        f"TUGAS:\n"
+        f"Buatlah {count} variasi caption & deskripsi TikTok affiliate yang berbeda sudut pandang (misal: hook penasaran, fokus solusi masalah, fokus promo/harga hemat). "
+        f"Setiap variasi harus natural, tanpa overclaim, tanpa klaim medis/instan, wajib mencantumkan CTA keranjang kuning dan hashtag relevan.\n\n"
+        f"FORMAT OUTPUT (HANYA JSON VALID):\n"
+        f"[\n"
+        f"  {{\n"
+        f"    \"angle\": \"Fokus Masalah / Solusi\",\n"
+        f"    \"caption\": \"Teks narasi deskripsi 2-3 kalimat\",\n"
+        f"    \"hashtags\": [\"#racuntiktok\", \"#keranjangkuning\", \"#affiliate\"],\n"
+        f"    \"cta\": \"Yuk langsung cek keranjang kuning sebelum kehabisan!\"\n"
+        f"  }}\n"
+        f"]"
+    )
+
+    try:
+        resp = client.messages.create(
+            model=config.CLAUDE_MODEL,
+            max_tokens=800,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        text = _extract_response_text(resp)
+        start = text.find("[")
+        end = text.rfind("]")
+        if start != -1 and end != -1 and end > start:
+            items = json.loads(text[start : end + 1])
+            if isinstance(items, list):
+                return items
+    except Exception as e:
+        logger.warning("Gagal generate caption options: %s", e)
+
+    # Fallback default jika model gagal
+    name = product.get("name", "Produk Rekomendasi")
+    return [
+        {
+            "angle": "Standar Affiliate",
+            "caption": f"Rekomendasi terbaik buat kamu: {name}. Kualitas terjamin dan sudah banyak yang checkout!",
+            "hashtags": ["#racuntiktok", "#keranjangkuning", "#affiliate"],
+            "cta": "Klik keranjang kuning sekarang sebelum kehabisan promo!",
+        }
+    ]
+
+
 def generate_video_plan(
     product: dict[str, Any],
     image_files: list[str],
     style: str = "santai",
     duration: int = 24,
     client: anthropic.Anthropic | None = None,
+    visual_context: str | None = None,
 ) -> dict[str, Any]:
     if client is None:
         client = anthropic.Anthropic(
@@ -137,9 +292,17 @@ def generate_video_plan(
         "shop_name": product.get("shop_name"),
     }
 
+    vision_section = ""
+    if visual_context:
+        vision_section = (
+            f"DESKRIPSI VISUAL FISIK PRODUK (DARI ANALISIS FOTO ASLI - WAJIB KONSISTEN):\n"
+            f"{visual_context}\n\n"
+        )
+
     initial_prompt = (
         f"DATA PRODUK:\n{json.dumps(product_facts, ensure_ascii=False, indent=2)}\n\n"
         f"DAFTAR FOTO PRODUK TERSEDIA:\n{json.dumps(image_files)}\n\n"
+        f"{vision_section}"
         f"PARAMETER TARGET:\n"
         f"- Bahasa Voiceover: Wajib Bahasa Indonesia natural, mengalir, dan persuasif untuk TikTok affiliate\n"
         f"- Ending Video (Scene Terakhir): Wajib ajakan CTA 'klik keranjang kuning' (di voiceover, on_screen_text, dan cta)\n"
@@ -165,7 +328,7 @@ def generate_video_plan(
             )
             resp_text = _extract_response_text(resp)
             raw_plan = _extract_json(resp_text)
-            plan = _normalize_plan(raw_plan, default_duration=duration)
+            plan = _normalize_plan(raw_plan, default_duration=duration, available_images=image_files)
 
             # Ensure product_id matches
             if product.get("id") is not None:
@@ -203,6 +366,7 @@ def generate_for_product(
     product_id: int,
     style: str = "santai",
     duration: int = 24,
+    use_vision: bool = False,
     db_path: Path | str | None = None,
     client: anthropic.Anthropic | None = None,
 ) -> int:
@@ -212,12 +376,22 @@ def generate_for_product(
 
     available_images = [Path(img["local_path"]).name for img in prod.get("images", []) if img.get("local_path")]
 
+    visual_context = None
+    if use_vision:
+        image_full_paths = [img["local_path"] for img in prod.get("images", []) if img.get("local_path")]
+        if image_full_paths:
+            logger.info("Menganalisis foto produk dengan Vision (maks 3 foto)...")
+            visual_context = analyze_product_images(image_full_paths, client=client, max_images=3)
+            if visual_context:
+                logger.info("Visual context didapatkan: %s", visual_context[:100])
+
     plan = generate_video_plan(
         product=prod,
         image_files=available_images,
         style=style,
         duration=duration,
         client=client,
+        visual_context=visual_context,
     )
 
     now = services._now_iso()

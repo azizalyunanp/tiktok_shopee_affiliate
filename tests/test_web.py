@@ -217,8 +217,11 @@ def test_generate_job_and_prompt_view(client):
     }
 
     with patch("generator.generate_video_plan", return_value=plan):
-        # Trigger generate
-        gen_res = client.post(f"/products/{prod_id}/generate", data={"style": "santai", "duration": 24})
+        # Trigger generate with use_vision=True
+        gen_res = client.post(
+            f"/products/{prod_id}/generate",
+            data={"style": "santai", "duration": 24, "use_vision": "true"},
+        )
         assert gen_res.status_code == 200
 
         # Wait for worker thread to finish job

@@ -129,6 +129,7 @@ Satu pengguna: kreator affiliate yang menjalankan tool di komputer sendiri lewat
 Aturan skema:
 - `scenes` berisi 3 sampai 7 elemen; jumlah `duration_sec` harus sama dengan `total_duration_sec`.
 - `visual_type = product_photo` wajib punya `reference_image` yang ada di folder gambar produk.
+- Scene pertama selalu memakai foto produk pertama sebagai `product_photo`; prompt mewajibkan pelestarian bentuk, kemasan, merek, warna, label, dan teks cetak, tanpa reka ulang oleh AI.
 - `flow_prompt` untuk `ai_clip` tidak boleh menampilkan produk melakukan sesuatu di luar deskripsinya.
 - Faceless: tidak ada wajah atau orang yang jelas terlihat. Tangan, siluet, atau objek diperbolehkan.
 

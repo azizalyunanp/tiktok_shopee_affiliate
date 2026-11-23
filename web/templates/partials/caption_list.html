@@ -1,0 +1,22 @@
+{% if captions %}
+  <div style="display:flex; flex-direction:column; gap:12px;">
+    {% for item in captions %}
+      {% set full_text = item.caption ~ '\n\n' ~ (' '.join(item.hashtags)) ~ '\n\n' ~ item.cta %}
+      <div style="background:#f8fafc; border:1px solid var(--border); border-radius:6px; padding:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <span style="font-size:0.75rem; font-weight:700; color:var(--primary); background:#e0e7ff; padding:2px 8px; border-radius:4px;">
+            Variasi {{ loop.index }}: {{ item.angle }}
+          </span>
+          <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ full_text }}">
+            📋 Copy Variasi Ini
+          </button>
+        </div>
+        <p style="font-size:0.875rem; line-height:1.5; white-space:pre-line; margin:0;">
+{{ full_text }}
+        </p>
+      </div>
+    {% endfor %}
+  </div>
+{% else %}
+  <p style="font-size:0.875rem; color:var(--text-muted);">Belum ada variasi caption yang di-generate.</p>
+{% endif %}

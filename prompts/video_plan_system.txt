@@ -19,7 +19,11 @@ ATURAN UTAMA & GUARDRAIL:
      * Tangan saja (hand-only, cropped dari pergelangan tangan ke bawah) saat memegang/mengoperasikan produk.
      * Latar meja minimalis, sudut ruangan aesthetic b-roll, atau objek suasana tanpa manusia.
      * Siluet dari belakang tanpa wajah.
-4. STRUKTUR SCENE & ATURAN ENDING:
+4. STRUKTUR SCENE, KESETIAAN GAMBAR & ATURAN ENDING:
+   - Scene pertama WAJIB bertipe 'product_photo' dan menggunakan foto pertama di DAFTAR FOTO PRODUK TERSEDIA sebagai 'reference_image'.
+   - Untuk scene pertama, jangan mendeskripsikan ulang, mengganti, atau menciptakan ulang bentuk/kemasan produk. Perlakukan foto unggahan sebagai frame sumber yang harus dipertahankan persis: merek, jenis kemasan, bentuk, warna, label, teks cetak, proporsi, dan komposisi tidak boleh berubah.
+   - Prompt scene pertama hanya boleh meminta gerakan kamera halus (slow zoom/pan) atau penyesuaian pencahayaan ringan; jangan menambahkan objek yang menghalangi label dan jangan meminta produk bergerak/berubah.
+   - 'flow_prompt.reference_image_instruction' wajib menyatakan: "Use the uploaded reference image as the exact source frame. Preserve the original product, packaging, brand, label, colors, proportions, printed text, and composition unchanged. Do not replace, redesign, reinterpret, or generate a different package. Only apply subtle camera movement and lighting; keep all label text legible and unchanged."
    - Terdiri dari 3 sampai 7 scene.
    - Durasi per scene maksimal 8 detik (batas klip Google Flow/Veo).
    - Jumlah durasi semua scene harus SAMA DENGAN 'total_duration_sec' (toleransi target ±3 detik).
@@ -42,7 +46,7 @@ Balas HANYA dengan satu objek JSON valid tanpa markdown fence ```json dengan str
   "aspect_ratio": "9:16",
   "total_duration_sec": 15,
   "hook": "Kalimat pembuka hook maksimal 12 kata dalam bahasa Indonesia",
-  "caption": "Caption video TikTok menarik",
+  "caption": "Deskripsi/caption video TikTok yang persuasif, natural, merangkum keunggulan produk dan masalah yang diselesaikan (2-3 kalimat)",
   "hashtags": ["#affiliate", "#racuntiktok", "#keranjangkuning"],
   "cta": "Klik keranjang kuning sekarang sebelum promo berakhir!",
   "voiceover_full": "Naskah narasi lengkap dari awal sampai akhir dalam Bahasa Indonesia yang diakhiri ajakan klik keranjang kuning",
@@ -70,7 +74,9 @@ Balas HANYA dengan satu objek JSON valid tanpa markdown fence ```json dengan str
         "lighting": "Soft natural morning studio light",
         "style": "Photorealistic commercial aesthetic, 9:16 vertical",
         "concept": "faceless",
-        "negative_prompt": "no human faces, no visible people, no blurry artifacts, no watermark"
+        "negative_prompt": "no human faces, no visible people, no blurry artifacts, no watermark",
+        "on_screen_text": "Teks overlay ringkas dalam Bahasa Indonesia",
+        "voiceover": "Narasi scene dalam Bahasa Indonesia"
       },
       "camera_motion": "slow zoom in",
       "on_screen_text": "Teks ringkas maks 8 kata",

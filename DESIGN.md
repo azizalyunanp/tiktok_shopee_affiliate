@@ -233,6 +233,7 @@ Isi `video_plan_system.txt` (poin wajib):
 - Peran: penulis skrip video affiliate pendek bergaya faceless untuk TikTok.
 - Gunakan hanya fakta dari data produk. Jangan mengarang testimoni, pengalaman pribadi, klaim kesehatan, perbandingan merek, atau fungsi yang tidak ada di deskripsi.
 - Faceless: tidak ada wajah atau orang yang jelas terlihat dalam `flow_prompt`.
+- Scene pertama memakai foto produk pertama sebagai `product_photo`; pertahankan kemasan, merek, warna, label, teks cetak, bentuk, dan komposisi. Jangan generasikan ulang produk.
 - Campur `product_photo` (untuk gambar asli produk) dan `ai_clip` (untuk suasana/b-roll, bukan demo produk).
 - Tiap scene maksimal 8 detik, jumlah durasi sama dengan target.
 - `flow_prompt` ditulis dalam bahasa Inggris, spesifik (subjek, latar, pencahayaan, gerak kamera), format vertikal 9:16.

@@ -174,7 +174,12 @@ def cmd_generate(args: argparse.Namespace) -> int:
                 print("Tidak ada produk berstatus 'new'.")
                 return 0
             for p in new_prods:
-                v = generator.generate_for_product(p["id"], style=args.style, duration=args.duration)
+                v = generator.generate_for_product(
+                    p["id"],
+                    style=args.style,
+                    duration=args.duration,
+                    use_vision=getattr(args, "vision", False),
+                )
                 print(f"Produk #{p['id']} berhasil generate prompt versi {v}.")
             return 0
 
@@ -182,7 +187,12 @@ def cmd_generate(args: argparse.Namespace) -> int:
             print("Tentukan <id> produk atau gunakan flag --all-new.", file=sys.stderr)
             return 1
 
-        v = generator.generate_for_product(args.id, style=args.style, duration=args.duration)
+        v = generator.generate_for_product(
+            args.id,
+            style=args.style,
+            duration=args.duration,
+            use_vision=getattr(args, "vision", False),
+        )
         print(f"Produk #{args.id} berhasil generate prompt versi {v}.")
         return 0
     except GenerationError as ge:
@@ -345,6 +355,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_gen.add_argument("id", type=int, nargs="?", help="ID produk")
     p_gen.add_argument("--style", default="santai", help="Gaya narasi (santai|informatif|storytelling)")
     p_gen.add_argument("--duration", type=int, default=24, help="Target total durasi dalam detik")
+    p_gen.add_argument("--vision", action="store_true", help="Analisis foto produk dengan Vision sebelum menyusun prompt")
     p_gen.add_argument("--all-new", action="store_true", help="Generate semua produk berstatus 'new'")
     p_gen.set_defaults(func=cmd_generate)
 

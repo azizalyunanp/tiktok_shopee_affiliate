@@ -321,11 +321,17 @@ def trigger_generate_job(
     product_id: int,
     style: str = Form("santai"),
     duration: int = Form(24),
+    use_vision: bool = Form(False),
 ) -> HTMLResponse:
     job_id = jobs.submit(
         kind="generate",
         fn=services.generate_prompt,
-        payload={"product_id": product_id, "style": style, "duration": duration},
+        payload={
+            "product_id": product_id,
+            "style": style,
+            "duration": duration,
+            "use_vision": use_vision,
+        },
     )
     job_record = jobs.get(job_id)
     return templates.TemplateResponse(
@@ -394,6 +400,18 @@ def view_prompt(request: Request, product_id: int, version: int) -> HTMLResponse
             "prompt_rec": prompt_rec,
             "plan": prompt_rec["plan"],
         },
+    )
+
+
+@app.post("/products/{product_id}/generate-captions", response_class=HTMLResponse)
+def generate_captions_endpoint(
+    request: Request, product_id: int, count: int = Form(3)
+) -> HTMLResponse:
+    captions = services.generate_captions_for_product(product_id, count=count)
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/caption_list.html",
+        context={"captions": captions},
     )
 
 

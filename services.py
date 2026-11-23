@@ -93,6 +93,7 @@ def generate_prompt(
     product_id: int,
     style: str = "santai",
     duration: int = 24,
+    use_vision: bool = False,
     db_path: Path | str | None = None,
     client: Any | None = None,
 ) -> int:
@@ -102,9 +103,21 @@ def generate_prompt(
         product_id=product_id,
         style=style,
         duration=duration,
+        use_vision=use_vision,
         db_path=db_path,
         client=client,
     )
+
+
+def generate_captions_for_product(
+    product_id: int, count: int = 3, db_path: Path | str | None = None
+) -> list[dict[str, Any]]:
+    import generator
+
+    prod = get_product(product_id, db_path=db_path)
+    if not prod:
+        raise ValidationError(f"Produk #{product_id} tidak ditemukan.")
+    return generator.generate_caption_options(prod, count=count)
 
 
 def list_products(

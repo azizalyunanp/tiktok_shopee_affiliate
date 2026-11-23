@@ -95,6 +95,62 @@ def make_mock_client(responses: list[str]):
     return mock_client
 
 
+def test_normalize_plan_preserves_uploaded_product_reference(sample_valid_plan):
+    sample_valid_plan["scenes"][0]["flow_prompt"] = {
+        "subject": "Product display",
+        "concept": "faceless",
+        "negative_prompt": "no people",
+    }
+    sample_valid_plan["scenes"][0]["visual_type"] = "product_photo"
+    sample_valid_plan["scenes"][0]["reference_image"] = "01.jpg"
+
+    plan = generator._normalize_plan(sample_valid_plan)
+    first = plan["scenes"][0]["flow_prompt"]
+
+    assert first["reference_image"] == "01.jpg"
+    assert "preserve" in first["reference_image_instruction"].lower()
+    assert "voiceover" in first
+    assert "on_screen_text" in first
+
+
+def test_analyze_product_images_vision(tmp_path):
+    mock_client = MagicMock()
+    mock_msg = MagicMock()
+    mock_block = MagicMock()
+    mock_block.text = "Dark blue squeeze tube with black flip-top cap."
+    mock_msg.content = [mock_block]
+    mock_client.messages.create.return_value = mock_msg
+
+    fake_img = tmp_path / "01.jpg"
+    fake_img.write_bytes(b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x01\x00`\x00`\x00\x00\xff\xdb\x00C\x00")
+
+    desc = generator.analyze_product_images(
+        image_paths=[fake_img],
+        client=mock_client,
+    )
+    assert "tube" in desc.lower() or "dark blue" in desc.lower()
+    assert mock_client.messages.create.call_count == 1
+
+
+def test_generate_video_plan_with_vision(sample_valid_plan):
+    resp_text = json.dumps(sample_valid_plan)
+    client = make_mock_client([resp_text])
+
+    prod = {"id": 1, "name": "Earphone TWS", "price": 100000, "sold": 3400, "description": "Baterai 24 jam"}
+    plan = generator.generate_video_plan(
+        prod,
+        ["01.jpg"],
+        style="santai",
+        duration=24,
+        client=client,
+        visual_context="Matte black charging case with small glossy earbuds",
+    )
+    assert plan["video_title"] == "Earphone Bluetooth Bass Mantap"
+    # Call prompt includes visual_context
+    sent_prompt = client.messages.create.call_args[1]["messages"][0]["content"]
+    assert "Matte black charging case" in sent_prompt
+
+
 def test_generate_video_plan_success(sample_valid_plan):
     resp_text = json.dumps(sample_valid_plan)
     client = make_mock_client([resp_text])

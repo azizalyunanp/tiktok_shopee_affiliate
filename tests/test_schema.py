@@ -111,6 +111,13 @@ def test_fail_scene_no_not_sequential(valid_plan):
     assert any("berurutan" in e.lower() for e in errors)
 
 
+def test_fail_scene_one_not_product_photo(valid_plan):
+    valid_plan["scenes"][0]["visual_type"] = "ai_clip"
+    valid_plan["scenes"][0]["reference_image"] = None
+    errors = validate_plan(valid_plan, available_images=["01.jpg", "02.jpg"], target_duration=24)
+    assert any("Scene pertama wajib" in e for e in errors)
+
+
 def test_fail_product_photo_missing_reference_image(valid_plan):
     valid_plan["scenes"][0]["reference_image"] = "not_exist.jpg"
     errors = validate_plan(valid_plan, available_images=["01.jpg", "02.jpg"], target_duration=24)
@@ -158,6 +165,16 @@ def test_fail_banned_overclaim_brightening(valid_plan):
     valid_plan["scenes"][0]["voiceover"] = "Lotion ini dapat mencerahkan dan memutihkan instan."
     errors = validate_plan(valid_plan, available_images=["01.jpg", "02.jpg"], target_duration=24)
     assert any("kata/klaim terlarang" in e.lower() for e in errors)
+
+
+def test_fail_flow_prompt_missing_delivery_fields(valid_plan):
+    valid_plan["scenes"][0]["flow_prompt"] = {
+        "subject": "Product close-up",
+        "concept": "faceless",
+    }
+    errors = validate_plan(valid_plan, available_images=["01.jpg", "02.jpg"], target_duration=24)
+    assert any("voiceover" in e for e in errors)
+    assert any("on_screen_text" in e for e in errors)
 
 
 def test_fail_faceless_violation(valid_plan):

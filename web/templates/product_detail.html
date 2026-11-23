@@ -78,6 +78,12 @@
         <input type="number" name="duration" id="duration" class="form-control" value="24" min="15" max="30">
       </div>
     </div>
+    <div style="margin-bottom:14px;">
+      <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.875rem;">
+        <input type="checkbox" name="use_vision" value="true">
+        <span><strong>Analisis foto dengan Vision</strong> (+10–15 detik, mendeteksi bentuk kemasan & warna asli dari foto produk)</span>
+      </label>
+    </div>
     <button type="submit" class="btn">Generate Prompt Baru</button>
   </form>
   <div id="gen-job-container" style="margin-top:16px;"></div>
@@ -103,5 +109,28 @@
   {% else %}
     <p style="font-size:0.875rem; color:var(--text-muted); margin-top:8px;">Belum ada versi prompt yang dibuat.</p>
   {% endif %}
+</div>
+
+<!-- Variasi Caption untuk Upload Massal -->
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+    <div>
+      <h3 style="margin-bottom:4px;">Variasi Caption TikTok (Upload Massal)</h3>
+      <p style="font-size:0.825rem; color:var(--text-muted); margin:0;">
+        Generate cepat variasi deskripsi & hashtag berbeda untuk diunggah berulang kali tanpa perlu generate ulang prompt video.
+      </p>
+    </div>
+    <form hx-post="/products/{{ product.id }}/generate-captions" hx-target="#detail-caption-list" hx-swap="innerHTML" style="display:inline;">
+      <input type="hidden" name="count" value="3">
+      <button type="submit" class="btn btn-secondary btn-sm">
+        ✨ Buat 3 Variasi Caption
+      </button>
+    </form>
+  </div>
+  <div id="detail-caption-list">
+    <p style="font-size:0.875rem; color:var(--text-muted);">
+      Belum ada variasi dibuat. Klik tombol di atas untuk generate 3 caption baru instan.
+    </p>
+  </div>
 </div>
 {% endblock %}

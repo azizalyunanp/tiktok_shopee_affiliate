@@ -35,17 +35,27 @@
   <p style="font-size:1.05rem; font-weight:600; color:var(--primary);">"{{ plan.hook }}"</p>
 
   {% set all_flow_prompts = [] %}
-  {% set all_flow_prompts_json = [] %}
+  {% set all_scenes_json = [] %}
   {% for sc in plan.scenes %}
     {% set fp_str = sc.flow_prompt | tojson(indent=2) if sc.flow_prompt is mapping else sc.flow_prompt %}
     {% set _ = all_flow_prompts.append("Scene " ~ sc.scene_no ~ " (" ~ sc.duration_sec ~ "s):\n" ~ fp_str) %}
-    {% set _ = all_flow_prompts_json.append({"scene_no": sc.scene_no, "duration_sec": sc.duration_sec, "visual_type": sc.visual_type, "reference_image": sc.reference_image, "flow_prompt": sc.flow_prompt}) %}
+    {% set scene_copy = {
+      "scene_no": sc.scene_no,
+      "duration_sec": sc.duration_sec,
+      "visual_type": sc.visual_type,
+      "reference_image": sc.reference_image or None,
+      "camera_motion": sc.camera_motion,
+      "on_screen_text": sc.on_screen_text,
+      "voiceover": sc.voiceover,
+      "flow_prompt": sc.flow_prompt
+    } %}
+    {% set _ = all_scenes_json.append(scene_copy) %}
   {% endfor %}
   <div style="margin-top:14px; display:flex; gap:10px; flex-wrap:wrap;">
     <button type="button" class="btn btn-sm" data-copy="{{ '\n\n'.join(all_flow_prompts) }}">
       📋 Copy Semua Flow Prompt
     </button>
-    <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ all_flow_prompts_json | tojson(indent=2) }}">
+    <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ all_scenes_json | tojson(indent=2) | forceescape }}">
       { } Copy Semua Format JSON
     </button>
   </div>
@@ -55,6 +65,16 @@
 <h3 style="margin:20px 0 12px 0;">Daftar Scene Video ({{ plan.scenes|length }} Scene) <span style="font-size:0.75rem; font-weight:normal; color:#16a34a; background:#dcfce7; padding:2px 8px; border-radius:12px; margin-left:8px;">✓ 100% Faceless Concept</span></h3>
 {% for sc in plan.scenes %}
   {% set sc_fp = sc.flow_prompt | tojson(indent=2) if sc.flow_prompt is mapping else sc.flow_prompt %}
+  {% set scene_copy = {
+    "scene_no": sc.scene_no,
+    "duration_sec": sc.duration_sec,
+    "visual_type": sc.visual_type,
+    "reference_image": sc.reference_image or None,
+    "camera_motion": sc.camera_motion,
+    "on_screen_text": sc.on_screen_text,
+    "voiceover": sc.voiceover,
+    "flow_prompt": sc.flow_prompt
+  } %}
   <div class="scene-card">
     <div class="scene-left">
       <div style="font-weight:700; font-size:0.85rem; margin-bottom:6px;">
@@ -79,7 +99,7 @@
       <div style="margin-bottom:8px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">
           <span style="font-size:0.75rem; font-weight:700; color:var(--text-muted);">FLOW PROMPT (JSON FORMAT):</span>
-          <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ sc_fp }}">Copy JSON</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ scene_copy | tojson(indent=2) | forceescape }}">Copy JSON</button>
         </div>
         <div class="text-box" style="font-family:monospace; font-size:0.8rem; background:#f8fafc; border:1px solid var(--border); padding:8px; border-radius:4px; white-space:pre-wrap; word-break:break-word;">
           {{ sc_fp }}
@@ -118,16 +138,42 @@
   <p style="font-size:0.9rem; line-height:1.6;">{{ plan.voiceover_full }}</p>
 </div>
 
-<!-- Caption & Hashtags & CTA -->
+<!-- Caption, Hashtags & CTA TikTok -->
 {% set full_caption_block = plan.caption ~ '\n\n' ~ (' '.join(plan.hashtags)) ~ '\n\n' ~ plan.cta %}
 <div class="card">
   <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-    <h3>Caption, Hashtags & CTA TikTok</h3>
-    <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ full_caption_block }}">Copy Semua</button>
+    <h3>Deskripsi Video TikTok (Caption Utama)</h3>
+    <div style="display:flex; gap:8px;">
+      <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ plan.caption }}">Copy Caption Saja</button>
+      <button type="button" class="btn btn-sm" data-copy="{{ full_caption_block }}">Copy Lengkap untuk TikTok</button>
+    </div>
   </div>
-  <p style="font-size:0.9rem; white-space:pre-line; background:#f8fafc; border:1px solid var(--border); padding:10px; border-radius:4px;">
+  <p style="font-size:0.9rem; white-space:pre-line; background:#f8fafc; border:1px solid var(--border); padding:12px; border-radius:6px; line-height:1.6;">
 {{ full_caption_block }}
   </p>
+</div>
+
+<!-- Variasi Caption Tambahan untuk Upload Massal -->
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+    <div>
+      <h3 style="margin-bottom:4px;">Variasi Caption untuk Upload Massal</h3>
+      <p style="font-size:0.825rem; color:var(--text-muted); margin:0;">
+        Generate 3 variasi caption & hashtag dengan sudut pandang berbeda tanpa mengubah scene video.
+      </p>
+    </div>
+    <form hx-post="/products/{{ product.id }}/generate-captions" hx-target="#caption-list-container" hx-swap="innerHTML" style="display:inline;">
+      <input type="hidden" name="count" value="3">
+      <button type="submit" class="btn btn-secondary btn-sm">
+        ✨ Generate 3 Variasi Baru
+      </button>
+    </form>
+  </div>
+  <div id="caption-list-container">
+    <p style="font-size:0.875rem; color:var(--text-muted);">
+      Klik tombol di atas untuk membuat 3 variasi teks baru (fokus masalah, diskon, dll).
+    </p>
+  </div>
 </div>
 
 <!-- Claims Used Table -->

@@ -121,6 +121,11 @@ def validate_plan(
     sum_scenes_duration = 0
     all_voiceovers: list[str] = [str(plan.get("voiceover_full", ""))]
 
+    # Scene pertama wajib product_photo jika ada foto tersedia
+    first_scene = scenes[0]
+    if available_images and isinstance(first_scene, dict) and first_scene.get("visual_type") != "product_photo":
+        errors.append("Scene pertama wajib visual_type='product_photo' agar memakai foto produk asli sebagai sumber.")
+
     for idx, scene in enumerate(scenes, start=1):
         if not isinstance(scene, dict):
             errors.append(f"Scene #{idx} harus berupa dictionary.")
@@ -142,7 +147,10 @@ def validate_plan(
 
         ref_img = scene.get("reference_image")
         if vis_type == "product_photo":
-            if not ref_img or ref_img not in available_images:
+            if not available_images:
+                # Jika produk sama sekali belum punya foto di database, perbolehkan null atau fallback ke ai_clip
+                pass
+            elif not ref_img or ref_img not in available_images:
                 errors.append(
                     f"Scene #{idx} (product_photo) membutuhkan reference_image yang tersedia di {available_images}. Diberikan: '{ref_img}'."
                 )
@@ -154,6 +162,11 @@ def validate_plan(
         flow_raw = scene.get("flow_prompt")
         if not flow_raw:
             errors.append(f"flow_prompt scene #{idx} tidak boleh kosong.")
+        elif isinstance(flow_raw, dict):
+            if not flow_raw.get("voiceover"):
+                errors.append(f"flow_prompt scene #{idx} wajib memuat voiceover Bahasa Indonesia.")
+            if not flow_raw.get("on_screen_text"):
+                errors.append(f"flow_prompt scene #{idx} wajib memuat on_screen_text Bahasa Indonesia.")
         else:
             if isinstance(flow_raw, dict):
                 if not any(flow_raw.values()):

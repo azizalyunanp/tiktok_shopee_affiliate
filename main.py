@@ -179,6 +179,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
                     style=args.style,
                     duration=args.duration,
                     use_vision=getattr(args, "vision", False),
+                    has_voiceover=getattr(args, "voiceover", False),
                 )
                 print(f"Produk #{p['id']} berhasil generate prompt versi {v}.")
             return 0
@@ -192,6 +193,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
             style=args.style,
             duration=args.duration,
             use_vision=getattr(args, "vision", False),
+            has_voiceover=getattr(args, "voiceover", False),
         )
         print(f"Produk #{args.id} berhasil generate prompt versi {v}.")
         return 0
@@ -215,6 +217,45 @@ def cmd_tiktok_sync(args: argparse.Namespace) -> int:
 
     items = tiktok.sync_tiktok_affiliate_products(category=args.category, pages=args.pages)
     print(f"Berhasil sinkronisasi {len(items)} produk trending (Kategori: {args.category}).")
+    return 0
+
+
+def cmd_tiktok_schedule(args: argparse.Namespace) -> int:
+    try:
+        res = services.create_schedule_batch(
+            product_id=args.id,
+            slot_count=args.slots,
+            start_time=args.start,
+            interval_hours=args.interval,
+            post_mode=args.mode,
+        )
+        print(f"✓ Batch jadwal dibuat: {res['batch_id']} ({res['slot_count']} slot)")
+        for s in res["slots"]:
+            print(f"  Slot #{s['slot_no']}: {s['scheduled_time']} -> {s['video_path']}")
+        return 0
+    except ValidationError as e:
+        print(f"Kesalahan: {e}", file=sys.stderr)
+        return 1
+
+
+def cmd_tiktok_post(args: argparse.Namespace) -> int:
+    try:
+        res = services.execute_scheduled_post(args.post_id)
+        print(f"✓ Status: {res.get('status')} — {res.get('message')}")
+        return 0
+    except Exception as e:
+        print(f"Gagal post: {e}", file=sys.stderr)
+        return 2
+
+
+def cmd_set_tiktok(args: argparse.Namespace) -> int:
+    prod = services.get_product(args.id)
+    if not prod:
+        print(f"Produk #{args.id} tidak ditemukan.", file=sys.stderr)
+        return 1
+    title = args.link_title or (prod["name"][:30] if args.product_id else None)
+    services.update_product_tiktok_info(args.id, args.product_id, title)
+    print(f"✓ Info TikTok produk #{args.id} disimpan (Product ID: {args.product_id}).")
     return 0
 
 
@@ -272,17 +313,43 @@ def cmd_kalodata_import(args: argparse.Namespace) -> int:
         return 2
 
 
+def cmd_flow(args: argparse.Namespace) -> int:
+    if getattr(args, "status", False) or args.id is None:
+        st = services.check_flow_status()
+        print("=== STATUS GOOGLE FLOW CONNECTOR ===")
+        print(f"Installed: {'Ya' if st.get('installed') else 'Tidak'}")
+        print(f"Connected: {'Ya' if st.get('connected') else 'Tidak'}")
+        print(f"Logged in: {'Ya' if st.get('logged_in') else 'Tidak'}")
+        print(f"Tab visible: {'Ya' if st.get('tab_visible') else 'Tidak (bawa ke depan)'}")
+        print(f"Plan: {st.get('plan')}")
+        if st.get("error"):
+            print(f"Pesan: {st.get('error')}")
+        return 0
+
+    try:
+        print(f"Memulai render video Google Flow untuk produk #{args.id}...")
+        res = services.render_flow(
+            product_id=args.id,
+            version=args.version,
+            model=args.model,
+        )
+        print("✓ Render Google Flow Selesai!")
+        print(f"  Jumlah scene: {res.get('scene_count')}")
+        print(f"  Video final: {res.get('final_video')}")
+        return 0
+    except Exception as e:
+        print(f"Gagal render video Flow: {e}", file=sys.stderr)
+        return 2
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     try:
         import uvicorn
 
         port = args.port or config.WEB_PORT
         print(f"Menjalankan web UI di http://127.0.0.1:{port}")
-        if getattr(args, "reload", False):
-            uvicorn.run("web.app:app", host="127.0.0.1", port=port, reload=True, log_level="info")
-        else:
-            from web.app import app
-            uvicorn.run(app, host="127.0.0.1", port=port, log_level="info")
+        # Default auto reload on code change
+        uvicorn.run("web.app:app", host="127.0.0.1", port=port, reload=True, log_level="info")
         return 0
     except ImportError:
         print("Modul web belum tersedia (Milestone 4).", file=sys.stderr)
@@ -356,6 +423,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_gen.add_argument("--style", default="santai", help="Gaya narasi (santai|informatif|storytelling)")
     p_gen.add_argument("--duration", type=int, default=24, help="Target total durasi dalam detik")
     p_gen.add_argument("--vision", action="store_true", help="Analisis foto produk dengan Vision sebelum menyusun prompt")
+    p_gen.add_argument(
+        "--voiceover",
+        action="store_true",
+        default=False,
+        help="Sertakan voiceover Bahasa Indonesia (default: tanpa voiceover / musik marketing profesional)",
+    )
     p_gen.add_argument("--all-new", action="store_true", help="Generate semua produk berstatus 'new'")
     p_gen.set_defaults(func=cmd_generate)
 
@@ -379,6 +452,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_tt_sync.add_argument("--pages", type=int, default=1, help="Jumlah halaman yang ditarik")
     p_tt_sync.set_defaults(func=cmd_tiktok_sync)
 
+    # tiktok-schedule
+    p_tt_sched = subparsers.add_parser(
+        "tiktok-schedule", help="Buat batch jadwal post TikTok Studio untuk satu produk"
+    )
+    p_tt_sched.add_argument("id", type=int, help="ID produk")
+    p_tt_sched.add_argument("--slots", type=int, default=3, help="Jumlah slot (default: 3)")
+    p_tt_sched.add_argument("--start", help="Waktu mulai slot 1 (YYYY-MM-DD HH:MM), default +1 jam")
+    p_tt_sched.add_argument("--interval", type=float, default=4.0, help="Jarak antar slot (jam, default 4)")
+    p_tt_sched.add_argument(
+        "--mode", default="schedule", choices=["schedule", "draft", "post"], help="Mode submit TikTok"
+    )
+    p_tt_sched.set_defaults(func=cmd_tiktok_schedule)
+
+    # tiktok-post
+    p_tt_post = subparsers.add_parser("tiktok-post", help="Eksekusi upload satu jadwal post TikTok")
+    p_tt_post.add_argument("post_id", type=int, help="ID scheduled_posts")
+    p_tt_post.set_defaults(func=cmd_tiktok_post)
+
+    # set-tiktok
+    p_set_tt = subparsers.add_parser("set-tiktok", help="Set TikTok Product ID & judul link untuk produk")
+    p_set_tt.add_argument("id", type=int, help="ID produk")
+    p_set_tt.add_argument("--product-id", required=True, help="TikTok Product ID (dari Showcase products)")
+    p_set_tt.add_argument("--link-title", help="Judul link keranjang kuning (maks 30 karakter)")
+    p_set_tt.set_defaults(func=cmd_set_tiktok)
+
     # kalodata-rank
     p_kalo_rank = subparsers.add_parser(
         "kalodata-rank", help="Lihat ranking produk trending real-time dari KaloData Open API"
@@ -398,6 +496,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_kalo_import.add_argument("product_id", help="Product ID TikTok dari KaloData")
     p_kalo_import.add_argument("--region", default="ID", help="Kode negara produk (default: ID)")
     p_kalo_import.set_defaults(func=cmd_kalodata_import)
+
+    # flow
+    p_flow = subparsers.add_parser(
+        "flow", help="Render otomatis scene video ke Google Flow (Veo/Omni Flash) via Flow Connector"
+    )
+    p_flow.add_argument("id", type=int, nargs="?", help="ID produk")
+    p_flow.add_argument("--version", type=int, help="Versi prompt (default: versi terbaru)")
+    p_flow.add_argument(
+        "--model",
+        default="omni-flash",
+        choices=["omni-flash", "veo-3.1-lite", "veo-3.1-fast"],
+        help="Model video Google Flow (default: omni-flash)",
+    )
+    p_flow.add_argument("--status", action="store_true", help="Cek status koneksi Google Flow")
+    p_flow.set_defaults(func=cmd_flow)
 
     return parser
 

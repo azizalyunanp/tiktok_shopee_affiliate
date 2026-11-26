@@ -78,10 +78,10 @@ def test_fail_invalid_aspect_ratio(valid_plan):
 
 
 def test_fail_scenes_count_out_of_bounds(valid_plan):
-    # Kurang dari 3 scene
-    valid_plan["scenes"] = valid_plan["scenes"][:2]
-    valid_plan["total_duration_sec"] = 12
-    errors = validate_plan(valid_plan, available_images=["01.jpg", "02.jpg"], target_duration=12)
+    # Kurang dari batas minimum scene (1 scene)
+    valid_plan["scenes"] = valid_plan["scenes"][:1]
+    valid_plan["total_duration_sec"] = 6
+    errors = validate_plan(valid_plan, available_images=["01.jpg", "02.jpg"], target_duration=6)
     assert any("scenes" in e for e in errors)
 
 
@@ -181,3 +181,34 @@ def test_fail_faceless_violation(valid_plan):
     valid_plan["scenes"][0]["flow_prompt"] = "A smiling woman face looking directly into the camera in vertical 9:16"
     errors = validate_plan(valid_plan, available_images=["01.jpg", "02.jpg"], target_duration=24)
     assert any("wajah" in e.lower() or "faceless" in e.lower() for e in errors)
+
+
+def test_valid_plan_without_voiceover(valid_plan):
+    valid_plan["has_voiceover"] = False
+    valid_plan["audio_type"] = "commercial_music"
+    valid_plan["music_style"] = "Upbeat modern commercial pop-house, luxury chill beats, 115 BPM"
+    valid_plan["voiceover_full"] = None
+    for sc in valid_plan["scenes"]:
+        sc["voiceover"] = None
+        sc["sound_effects"] = "Punchy modern audio sweep with subtle bassline"
+        sc["flow_prompt"] = {
+            "subject": "Product hero shot",
+            "concept": "faceless",
+            "on_screen_text": "Earphone Bluetooth TWS",
+            "sound_effects": "Punchy audio cue",
+            "voiceover": None,
+        }
+
+    errors = validate_plan(valid_plan, available_images=["01.jpg", "02.jpg"], target_duration=24)
+    assert errors == []
+
+
+def test_banned_phrase_in_caption_hook_and_cta(valid_plan):
+    valid_plan["caption_hook"] = "Dijamin 100% bikin kamu kaget!"
+    errors = validate_plan(valid_plan, available_images=["01.jpg", "02.jpg"], target_duration=24)
+    assert any("terlarang" in e.lower() for e in errors)
+
+    valid_plan["caption_hook"] = "Capek kabel kusut tiap hari?"
+    valid_plan["cta"] = "Pasti manjur, klik keranjang kuning sekarang!"
+    errors2 = validate_plan(valid_plan, available_images=["01.jpg", "02.jpg"], target_duration=24)
+    assert any("terlarang" in e.lower() for e in errors2)

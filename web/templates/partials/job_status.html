@@ -12,10 +12,45 @@
     {% if job.status == 'queued' %}
       Sedang menunggu antrean...
     {% elif job.status == 'running' %}
-      Sedang diproses di latar belakang...
+      {% if job.kind == 'tiktok-login' %}
+        Jendela Chromium login TikTok sedang terbuka. Login (scan QR / nomor HP) di jendela itu,
+        lalu <strong>tutup jendelanya sendiri</strong>. Sesi disimpan otomatis setiap cookie berubah.
+      {% else %}
+        Sedang diproses di latar belakang...
+      {% endif %}
     {% elif job.status == 'done' %}
-      {{ job.message or 'Selesai.' }}
-      {% if job.product_id %}
+      {% if job.kind == 'tiktok-login' %}
+        <span style="color:#166534;">✓ Jendela login ditutup. Sesi TikTok diperbarui.</span>
+        <div style="margin-top:8px;">
+          <button class="btn btn-secondary btn-sm" hx-get="/schedules/login-status"
+                  hx-target="#tiktok-login-status" hx-swap="innerHTML">↻ Cek Status Sesi</button>
+        </div>
+      {% else %}
+        {{ job.message or 'Selesai.' }}
+      {% endif %}
+      {% if job.kind == 'render-flow' %}
+        <div style="margin-top:10px; padding:10px 12px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:6px;">
+          <div style="color:#166534; font-weight:600; font-size:0.875rem;">✓ Video berhasil di-render di Google Flow & tersimpan di disk!</div>
+          <div style="margin-top:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            {% set ver = job.payload_data.get('version', 1) if job.payload_data else 1 %}
+            <button type="button" 
+                    class="btn btn-secondary btn-sm"
+                    hx-post="/products/{{ job.product_id }}/prompts/{{ ver }}/open-folder"
+                    hx-target="#open-folder-job-{{ job.id }}"
+                    hx-swap="innerHTML">
+              📂 Buka Folder Video
+            </button>
+            <a href="/videos/{{ job.product_id }}/{{ ver }}/final.mp4" 
+               class="btn btn-sm" 
+               style="background:#16a34a; border-color:#16a34a;"
+               target="_blank"
+               download>
+              ⬇ Unduh final.mp4
+            </a>
+            <span id="open-folder-job-{{ job.id }}" style="font-size:0.8rem;"></span>
+          </div>
+        </div>
+      {% elif job.product_id %}
         <br><a href="/products/{{ job.product_id }}" class="btn btn-sm" style="margin-top:6px;">Lihat Produk &rarr;</a>
       {% endif %}
     {% elif job.status == 'failed' %}

@@ -17,14 +17,28 @@ ATURAN UTAMA & GUARDRAIL:
    - Hanya perbolehkan:
      * Macro close-up produk, detail material, dan tekstur produk.
      * Tangan saja (hand-only, cropped dari pergelangan tangan ke bawah) saat memegang/mengoperasikan produk.
-     * Latar meja minimalis, sudut ruangan aesthetic b-roll, atau objek suasana tanpa manusia.
+     * Latar minimalis estetik sesuai jenis produk (meja kayu/marmer bersih, lantai kayu/karpet estetik, seprai rapi, atau rak gantung kayu), tanpa manusia. Hindari setting interior mobil yang sempit/berantakan.
      * Siluet dari belakang tanpa wajah.
-4. STRUKTUR SCENE, KESETIAAN GAMBAR & ATURAN ENDING:
-   - Scene pertama WAJIB bertipe 'product_photo' dan menggunakan foto pertama di DAFTAR FOTO PRODUK TERSEDIA sebagai 'reference_image'.
+4. STRUKTUR SCENE, KESETIAAN GAMBAR & ATURAN KATEGORI PRODUK:
+   - ATURAN ANCHOR PRODUK ASLI (CEGAH PRODUK GENERIK & TEKS TERTUTUP):
+     * Scene 1 WAJIB bertipe 'product_photo' dan menggunakan foto utama di DAFTAR FOTO PRODUK TERSEDIA sebagai 'reference_image'.
+     * Scene 1 difokuskan sebagai 'Pure Product Hero Shot': Tanpa ada tangan sama sekali! Hanya produk asli dengan kamera smooth slow zoom atau pan ringan dan soft natural studio lighting. Semua teks merek, logo, hangtag, motif, dan bentuk produk wajib 100% terlihat jelas sesuai foto referensi asli.
+     * Abaikan banner promosi luar, badge marketing, atau stiker diskon yang melayang di luar produk.
+   - ATURAN PENATAAN BERDASARKAN KATEGORI PRODUK (PILIH YANG SESUAI DENGAN DATA PRODUK):
+     * KATEGORI A — PRODUK BOTOL / SKINCARE / PARFUM:
+       - Latar: meja rias kayu/marmer estetik (aesthetic vanity dresser) atau permukaan batu/kayu minimalis.
+       - Geometri & anatomi label fisik botol: pertahankan tata letak vertikal teks varian vs merek dan simbol persis (misal '+') sesuai foto asli.
+       - Interaksi tangan (UGC Hand POV): pegang botol HANYA di alas bawah (bottom base) atau tepi samping bawah (side-bottom grip), dilarang jari menutupi label depan. Jika ada box: Two-Hand Showcase. Jika semprot: tutup dilepas memperlihatkan sprayer nozzle.
+     * KATEGORI B — PRODUK PAKAIAN / FASHION (baju, kaos, celana, setelan, jaket, gamis, dll.):
+       - WAJIB FLAT-LAY atau HANGER: Pakaian HARUS ditata rata secara natural (flat-lay) di atas meja kayu bersih, lantai kayu/karpet estetik, atau seprai/kasur rapi dengan sudut kamera top-down (90° overhead) atau angled overhead (45°), ATAU digantung rapi pada hanger kayu di rak/dinding minimalis.
+       - DILARANG KERAS: Memposisikan pakaian berdiri tegak sendiri atau melayang di atas meja/lantai melawan gravitasi (NO anti-gravity standing/floating clothes).
+       - Interaksi tangan (hand-only, cropped pergelangan ke bawah): hanya menyentuh/merapikan lipatan kain, menarik lembut bahan untuk menunjukkan tekstur/ketebalan kain, atau menunjukkan detail sablon/bordir/hangtag di atas permukaan datar atau saat tergantung di hanger.
+     * KATEGORI C — PRODUK UMUM / ELEKTRONIK / AKSESORIS / RUMAH TANGGA:
+       - Diletakkan stabil secara natural di atas meja kayu/marmer bersih sesuai gravitasi; interaksi tangan memegang bagian samping/pegangan wajar tanpa menutupi logo/fitur utama.
    - Untuk scene pertama, jangan mendeskripsikan ulang, mengganti, atau menciptakan ulang bentuk/kemasan produk. Perlakukan foto unggahan sebagai frame sumber yang harus dipertahankan persis: merek, jenis kemasan, bentuk, warna, label, teks cetak, proporsi, dan komposisi tidak boleh berubah.
    - Prompt scene pertama hanya boleh meminta gerakan kamera halus (slow zoom/pan) atau penyesuaian pencahayaan ringan; jangan menambahkan objek yang menghalangi label dan jangan meminta produk bergerak/berubah.
    - 'flow_prompt.reference_image_instruction' wajib menyatakan: "Use the uploaded reference image as the exact source frame. Preserve the original product, packaging, brand, label, colors, proportions, printed text, and composition unchanged. Do not replace, redesign, reinterpret, or generate a different package. Only apply subtle camera movement and lighting; keep all label text legible and unchanged."
-   - Terdiri dari 3 sampai 7 scene.
+   - Terdiri dari 2 sampai 7 scene (untuk durasi 10-12 detik gunakan 2 scene, untuk durasi lebih panjang 3 sampai 7 scene).
    - Durasi per scene maksimal 8 detik (batas klip Google Flow/Veo).
    - Jumlah durasi semua scene harus SAMA DENGAN 'total_duration_sec' (toleransi target ±3 detik).
    - Padukan 'product_photo' (menggunakan referensi foto asli yang tersedia) dan 'ai_clip' (b-roll suasana tanpa mendemokan produk secara berlebihan).
@@ -34,8 +48,23 @@ ATURAN UTAMA & GUARDRAIL:
      * 'on_screen_text' pada scene terakhir wajib berupa ajakan: "Klik Keranjang Kuning" atau "Cek Keranjang Kuning".
      * Field 'cta' pada level root JSON wajib bernilai ajakan klik keranjang kuning (contoh: "Klik keranjang kuning sekarang!").
 
-5. FORMAT OUTPUT WAJIB (JSON SKEMA LENGKAP):
-Seluruh 'voiceover' di setiap scene dan 'voiceover_full' WAJIB dalam Bahasa Indonesia natural, mengalir, dan persuasif untuk video affiliate TikTok.
+5. FORMAT OUTPUT & PILIHAN AUDIO:
+A. Mode Tanpa Voiceover (Default: Commercial Music & Sound Marketing Profesional):
+   - 'has_voiceover': false
+   - 'audio_type': "commercial_music"
+   - 'music_style': Deskripsi gaya musik background marketing profesional untuk video TikTok/Reels komersial (contoh: "Upbeat modern commercial pop-house, luxury chill beats, 115 BPM, corporate clean aesthetic background music").
+   - 'voiceover_full': null
+   - Di setiap scene: 'voiceover': null
+   - Di setiap scene dan di dalam 'flow_prompt': sertakan field 'sound_effects' (deskripsi efek suara atau audio cue per scene, misal: "Crisp perfume mist spray with punchy bass drop").
+   - 'on_screen_text': Menjadi fokus utama pesan marketing bagi penonton (maks 8 kata per scene, padat, informatif, dan scene terakhir wajib ajakan klik keranjang kuning).
+
+B. Mode Dengan Voiceover (Jika parameter has_voiceover aktif):
+   - 'has_voiceover': true
+   - 'audio_type': "voiceover"
+   - 'music_style': Deskripsi musik latar pendukung
+   - 'voiceover_full': Naskah narasi lengkap dari awal sampai akhir dalam Bahasa Indonesia yang diakhiri ajakan klik keranjang kuning
+   - Di setiap scene dan di dalam 'flow_prompt': 'voiceover' berisi naskah narasi scene ini dalam Bahasa Indonesia.
+
 'flow_prompt' ditulis dalam bahasa Inggris format JSON (Google Flow / Veo).
 
 Balas HANYA dengan satu objek JSON valid tanpa markdown fence ```json dengan struktur persis seperti berikut:
@@ -45,11 +74,15 @@ Balas HANYA dengan satu objek JSON valid tanpa markdown fence ```json dengan str
   "video_title": "Judul Video Singkat Menarik",
   "aspect_ratio": "9:16",
   "total_duration_sec": 15,
-  "hook": "Kalimat pembuka hook maksimal 12 kata dalam bahasa Indonesia",
-  "caption": "Deskripsi/caption video TikTok yang persuasif, natural, merangkum keunggulan produk dan masalah yang diselesaikan (2-3 kalimat)",
+  "has_voiceover": false,
+  "audio_type": "commercial_music",
+  "music_style": "Upbeat modern commercial pop-house, luxury chill beats, 115 BPM, corporate clean aesthetic background music",
+  "hook": "Kalimat pembuka hook video maksimal 12 kata dalam bahasa Indonesia",
+  "caption_hook": "Kalimat pembuka caption (scroll-stopper) maksimal 12 kata dalam bahasa Indonesia agar penonton berhenti scroll",
+  "caption": "Deskripsi/caption video TikTok yang persuasif, natural, merangkum keunggulan produk dan masalah yang diselesaikan (2-3 kalimat, diakhiri ajakan CTA klik keranjang kuning)",
   "hashtags": ["#affiliate", "#racuntiktok", "#keranjangkuning"],
   "cta": "Klik keranjang kuning sekarang sebelum promo berakhir!",
-  "voiceover_full": "Naskah narasi lengkap dari awal sampai akhir dalam Bahasa Indonesia yang diakhiri ajakan klik keranjang kuning",
+  "voiceover_full": null,
   "disclosure": {
     "ai_generated": true,
     "affiliate": true
@@ -66,6 +99,7 @@ Balas HANYA dengan satu objek JSON valid tanpa markdown fence ```json dengan str
       "duration_sec": 5,
       "visual_type": "product_photo",
       "reference_image": "01.jpg",
+      "sound_effects": "Subtle whoosh transition on bottle reveal with punchy commercial beat",
       "flow_prompt": {
         "subject": "Detailed product close-up description in English",
         "environment": "Minimalist clean wooden tabletop, cozy lighting",
@@ -75,12 +109,13 @@ Balas HANYA dengan satu objek JSON valid tanpa markdown fence ```json dengan str
         "style": "Photorealistic commercial aesthetic, 9:16 vertical",
         "concept": "faceless",
         "negative_prompt": "no human faces, no visible people, no blurry artifacts, no watermark",
+        "sound_effects": "Subtle whoosh on bottle zoom with clean modern marketing beat",
         "on_screen_text": "Teks overlay ringkas dalam Bahasa Indonesia",
-        "voiceover": "Narasi scene dalam Bahasa Indonesia"
+        "voiceover": null
       },
       "camera_motion": "slow zoom in",
       "on_screen_text": "Teks ringkas maks 8 kata",
-      "voiceover": "Naskah narasi scene ini dalam Bahasa Indonesia"
+      "voiceover": null
     }
   ]
 }
@@ -88,4 +123,5 @@ Balas HANYA dengan satu objek JSON valid tanpa markdown fence ```json dengan str
 Catatan penting:
 - 'source_field' pada claims_used hanya boleh salah satu dari: "description", "price", "sold", atau "rating".
 - Seluruh scene 'flow_prompt' wajib berupa objek JSON dengan concept "faceless".
+- Wajib menyertakan 'caption_hook' (kalimat pertama caption yang memancing rasa ingin tahu), 'caption', dan 'cta' (ajakan klik keranjang kuning) di level root JSON.
 - Ending scene (scene terakhir) wajib mengarahkan ke keranjang kuning baik di voiceover, on_screen_text, maupun cta.

@@ -75,10 +75,14 @@
       </div>
       <div class="form-group" style="flex:1;">
         <label for="duration">Target Total Durasi (Detik)</label>
-        <input type="number" name="duration" id="duration" class="form-control" value="24" min="15" max="30">
+        <input type="number" name="duration" id="duration" class="form-control" value="24" min="10" max="60">
       </div>
     </div>
-    <div style="margin-bottom:14px;">
+    <div style="margin-bottom:14px; display:flex; flex-direction:column; gap:8px;">
+      <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.875rem;">
+        <input type="checkbox" name="has_voiceover" value="true">
+        <span><strong>Sertakan Voiceover Bahasa Indonesia</strong> (Default tidak dicentang: Mode Musik Marketing Profesional tanpa narator)</span>
+      </label>
       <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.875rem;">
         <input type="checkbox" name="use_vision" value="true">
         <span><strong>Analisis foto dengan Vision</strong> (+10–15 detik, mendeteksi bentuk kemasan & warna asli dari foto produk)</span>
@@ -109,6 +113,54 @@
   {% else %}
     <p style="font-size:0.875rem; color:var(--text-muted); margin-top:8px;">Belum ada versi prompt yang dibuat.</p>
   {% endif %}
+</div>
+
+<!-- TikTok Studio & Penjadwalan Post -->
+<div class="card">
+  <h3>TikTok Studio &amp; Jadwal Post</h3>
+  <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:12px;">
+    Isi <strong>TikTok Product ID</strong> dari modal <em>Showcase products</em> agar video bisa ditautkan ke keranjang kuning, lalu buat batch jadwal upload otomatis.
+  </p>
+
+  {% include "partials/tiktok_info_form.html" %}
+
+  <hr style="border:none; border-top:1px solid var(--border); margin:16px 0;">
+
+  <form hx-post="/products/{{ product.id }}/schedule" hx-target="#schedule-result" hx-swap="innerHTML">
+    <div style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
+      <div class="form-group" style="flex:1; min-width:120px;">
+        <label for="slot_count">Jumlah Slot</label>
+        <select name="slot_count" id="slot_count" class="form-control">
+          <option value="2">2 slot</option>
+          <option value="3" selected>3 slot</option>
+          <option value="4">4 slot</option>
+        </select>
+      </div>
+      <div class="form-group" style="flex:1; min-width:180px;">
+        <label for="start_time">Mulai Slot 1 <span style="font-size:0.72rem; font-weight:normal; color:var(--text-muted);">(kosong = otomatis +1 jam)</span></label>
+        <input type="datetime-local" name="start_time" id="start_time" class="form-control">
+      </div>
+      <div class="form-group" style="flex:1; min-width:150px;">
+        <label for="interval_hours">Jarak Antar Slot</label>
+        <select name="interval_hours" id="interval_hours" class="form-control">
+          <option value="4">Tiap 4 jam</option>
+          <option value="6">Tiap 6 jam</option>
+          <option value="12">Tiap 12 jam</option>
+          <option value="24">Tiap 24 jam (1 hari)</option>
+        </select>
+      </div>
+      <div class="form-group" style="flex:1; min-width:150px;">
+        <label for="post_mode">Mode Submit</label>
+        <select name="post_mode" id="post_mode" class="form-control">
+          <option value="schedule" selected>Schedule (jadwal TikTok)</option>
+          <option value="draft">Simpan sebagai Draft</option>
+          <option value="post">Post Now</option>
+        </select>
+      </div>
+    </div>
+    <button type="submit" class="btn">Buat Batch Jadwal Post</button>
+  </form>
+  <div id="schedule-result"></div>
 </div>
 
 <!-- Variasi Caption untuk Upload Massal -->

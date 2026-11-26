@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,6 +10,8 @@ from typing import Any
 import config
 from db import db_session, get_connection
 from models import ProductData, ValidationError
+
+logger = logging.getLogger(__name__)
 
 
 def _now_iso() -> str:
@@ -37,9 +40,9 @@ def add_manual_product(
             INSERT INTO products (
                 source, shop_id, item_id, url, name, price, price_before,
                 sold, rating, rating_count, description, shop_name,
-                affiliate_url, status, scraped_at
+                affiliate_url, tiktok_product_id, tiktok_link_title, status, scraped_at
             )
-            VALUES (?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)
+            VALUES (?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)
             """,
             (
                 "manual",
@@ -53,6 +56,8 @@ def add_manual_product(
                 data.get("description"),
                 data.get("shop_name"),
                 data.get("affiliate_url"),
+                data.get("tiktok_product_id"),
+                data.get("tiktok_link_title"),
                 scraped_at,
             ),
         )
@@ -62,8 +67,9 @@ def add_manual_product(
         for step in ["clips", "voiceover", "edited", "uploaded"]:
             conn.execute(
                 """
-                INSERT OR IGNORE INTO checklist (product_id, step, done, updated_at)
+                INSERT INTO checklist (product_id, step, done, updated_at)
                 VALUES (?, ?, 0, ?)
+                ON CONFLICT (product_id, step) DO NOTHING
                 """,
                 (product_id, step, scraped_at),
             )
@@ -94,6 +100,7 @@ def generate_prompt(
     style: str = "santai",
     duration: int = 24,
     use_vision: bool = False,
+    has_voiceover: bool = False,
     db_path: Path | str | None = None,
     client: Any | None = None,
 ) -> int:
@@ -104,6 +111,7 @@ def generate_prompt(
         style=style,
         duration=duration,
         use_vision=use_vision,
+        has_voiceover=has_voiceover,
         db_path=db_path,
         client=client,
     )
@@ -138,7 +146,7 @@ def list_products(
         query += " AND p.status = ?"
         params.append(status)
     if q:
-        query += " AND (p.name LIKE ? OR p.shop_name LIKE ?)"
+        query += " AND (p.name ILIKE ? OR p.shop_name ILIKE ?)"
         params.extend([f"%{q}%", f"%{q}%"])
 
     query += " ORDER BY p.id DESC"
@@ -304,3 +312,337 @@ def export_all(db_path: Path | str | None = None) -> Path:
             encoding="utf-8",
         )
         return export_file
+
+
+def check_flow_status() -> dict[str, Any]:
+    import flow_runner
+
+    return flow_runner.check_flow_status()
+
+
+def render_flow(
+    product_id: int,
+    version: int | None = None,
+    model: str = "omni-flash",
+    db_path: Path | str | None = None,
+) -> dict[str, Any]:
+    import flow_runner
+
+    return flow_runner.render_video_plan_flow(
+        product_id=product_id,
+        version=version,
+        model=model,
+        db_path=db_path,
+    )
+
+
+def open_folder_in_os(folder_path: Path | str) -> bool:
+    """Buka direktori di aplikasi file manager sistem operasi (Linux, macOS, Windows)."""
+    import sys
+    import subprocess
+
+    p = Path(folder_path).resolve()
+    if not p.exists():
+        return False
+
+    try:
+        if sys.platform.startswith("linux"):
+            subprocess.Popen(["xdg-open", str(p)])
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(p)])
+        elif sys.platform == "win32":
+            subprocess.Popen(["explorer", str(p)])
+        else:
+            return False
+        return True
+    except Exception as e:
+        logger.warning("Gagal membuka folder di file manager: %s", e)
+        return False
+
+
+def tiktok_login(timeout_seconds: int = 600) -> bool:
+    """Buka jendela login TikTok interaktif dan simpan sesi."""
+    import tiktok_uploader
+
+    return tiktok_uploader.launch_tiktok_login(timeout_seconds=timeout_seconds)
+
+
+def update_product_tiktok_info(
+    product_id: int,
+    tiktok_product_id: str | None,
+    tiktok_link_title: str | None = None,
+    db_path: Path | str | None = None,
+) -> None:
+    with db_session(db_path) as conn:
+        conn.execute(
+            "UPDATE products SET tiktok_product_id = ?, tiktok_link_title = ? WHERE id = ?",
+            (tiktok_product_id, tiktok_link_title, product_id),
+        )
+
+
+def _find_available_videos(product_id: int, db_path: Path | str | None = None) -> list[tuple[int, Path]]:
+    """Kumpulkan semua pasangan (version, final.mp4_path) yang tersedia di disk."""
+    prod_video_dir = config.VIDEOS_DIR / str(product_id)
+    if not prod_video_dir.exists():
+        return []
+
+    results: list[tuple[int, Path]] = []
+    for v_dir in prod_video_dir.glob("v*"):
+        if not v_dir.is_dir():
+            continue
+        try:
+            v_num = int(v_dir.name[1:])
+        except ValueError:
+            continue
+        final_file = v_dir / "final.mp4"
+        if final_file.exists() and final_file.stat().st_size > 0:
+            results.append((v_num, final_file))
+    results.sort(key=lambda x: x[0])
+    return results
+
+
+def create_schedule_batch(
+    product_id: int,
+    slot_count: int = 3,
+    start_time: str | None = None,
+    interval_hours: float = 4.0,
+    post_mode: str = "schedule",
+    custom_slots: list[dict[str, Any]] | None = None,
+    db_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """
+    Buat batch jadwal post TikTok untuk satu produk.
+    - Ambil video dari versi terbaru yang memiliki final.mp4.
+    - Jika slot lebih banyak dari video tersedia, gunakan video terakhir + variasi ffmpeg.
+    - Caption di-generate unik per slot.
+    """
+    from datetime import datetime, timedelta
+    import uuid
+
+    prod = get_product(product_id, db_path=db_path)
+    if not prod:
+        raise ValidationError(f"Produk #{product_id} tidak ditemukan.")
+
+    available = _find_available_videos(product_id, db_path=db_path)
+    if not available:
+        raise ValidationError(
+            f"Belum ada video final.mp4 untuk produk #{product_id}. Silakan render Flow terlebih dahulu."
+        )
+
+    tiktok_pid = prod.get("tiktok_product_id")
+    if not tiktok_pid:
+        raise ValidationError(
+            f"Produk '{prod['name']}' belum memiliki TikTok Product ID. Isi terlebih dahulu di halaman produk."
+        )
+
+    # Ambil prompt terbaru untuk caption context
+    latest_prompt = get_prompt(product_id, db_path=db_path)
+    plan = latest_prompt["plan"] if latest_prompt else {}
+
+    # Generate caption variasi
+    captions: list[dict[str, Any]] = []
+    try:
+        import generator
+        captions = generator.generate_caption_options(prod, count=max(3, slot_count))
+    except Exception as e:
+        logger.warning("Gagal generate caption via AI, menggunakan fallback: %s", e)
+
+    if not captions:
+        base_caption = plan.get("caption") or f"Rekomendasi {prod['name']} dengan harga spesial!"
+        hashtags = plan.get("hashtags") or ["#racuntiktok", "#keranjangkuning", "#affiliate"]
+        cap_hook = (plan.get("caption_hook") or plan.get("hook") or "").strip()
+        captions = [{"caption_hook": cap_hook, "caption": base_caption, "hashtags": hashtags, "cta": plan.get("cta") or "Cek keranjang kuning sekarang!"}]
+
+    default_title = (prod.get("tiktok_link_title") or prod["name"])[:30]
+    batch_id = f"batch_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:4]}"
+
+    # Hitung waktu slot
+    slots_info: list[dict[str, Any]] = []
+    now = datetime.now()
+
+    if custom_slots:
+        for i, cs in enumerate(custom_slots):
+            slots_info.append({
+                "slot_no": i + 1,
+                "scheduled_time": cs.get("scheduled_time"),
+                "caption": cs.get("caption"),
+            })
+        slot_count = len(slots_info)
+    else:
+        if start_time:
+            base_dt = datetime.fromisoformat(start_time.replace("Z", "+00:00")).replace(tzinfo=None) if "T" in start_time else datetime.strptime(start_time, "%Y-%m-%d %H:%M")
+        else:
+            # Default: 1 jam dari sekarang, dibulatkan ke 5 menit berikutnya
+            base_dt = (now + timedelta(hours=1)).replace(second=0, microsecond=0)
+            if base_dt.minute % 5 != 0:
+                base_dt += timedelta(minutes=5 - (base_dt.minute % 5))
+
+        for i in range(slot_count):
+            slot_dt = base_dt + timedelta(hours=i * interval_hours)
+            cap_info = captions[i % len(captions)]
+            cap_hook = str(cap_info.get("caption_hook", "")).strip()
+            cap_text = cap_info.get("caption", "").strip()
+            hashtags = " ".join(cap_info.get("hashtags") or [])
+            cta = cap_info.get("cta", "").strip()
+            body = f"{cap_hook}\n\n{cap_text}".strip() if cap_hook and not cap_text.lower().startswith(cap_hook.lower()) else cap_text
+            full_caption = f"{body}\n\n{cta}\n{hashtags}".strip()
+            slots_info.append({
+                "slot_no": i + 1,
+                "scheduled_time": slot_dt.strftime("%Y-%m-%d %H:%M"),
+                "caption": full_caption,
+            })
+
+    # Persiapkan file video (variasi ffmpeg jika perlu)
+    import tiktok_uploader
+
+    created_rows: list[dict[str, Any]] = []
+    with db_session(db_path) as conn:
+        for i, slot in enumerate(slots_info):
+            # Pilih video: gunakan versi berbeda jika ada, kalau tidak pakai versi terakhir + variasi
+            if i < len(available):
+                video_ver, src_video = available[i]
+                target_video = src_video
+            else:
+                video_ver, src_video = available[-1]
+                var_dir = config.VIDEOS_DIR / str(product_id) / f"v{video_ver}" / "variations"
+                target_video = var_dir / f"slot_{slot['slot_no']}.mp4"
+                if not target_video.exists():
+                    try:
+                        tiktok_uploader.create_video_variation(src_video, target_video, slot["slot_no"])
+                    except Exception as e:
+                        logger.warning("Gagal membuat variasi video slot %d: %s", slot["slot_no"], e)
+                        target_video = src_video
+
+            caption = slot["caption"] or captions[0].get("caption", prod["name"])
+            cursor = conn.execute(
+                """
+                INSERT INTO scheduled_posts (
+                    product_id, batch_id, slot_no, scheduled_time, caption,
+                    video_path, tiktok_product_id, tiktok_link_title,
+                    post_mode, status, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                """,
+                (
+                    product_id,
+                    batch_id,
+                    slot["slot_no"],
+                    slot["scheduled_time"],
+                    caption,
+                    str(target_video),
+                    tiktok_pid,
+                    default_title,
+                    post_mode,
+                    _now_iso(),
+                ),
+            )
+            row_id = int(cursor.lastrowid)
+            created_rows.append({
+                "id": row_id,
+                "slot_no": slot["slot_no"],
+                "scheduled_time": slot["scheduled_time"],
+                "video_path": str(target_video),
+                "caption": caption,
+            })
+
+    return {
+        "batch_id": batch_id,
+        "product_id": product_id,
+        "product_name": prod["name"],
+        "tiktok_product_id": tiktok_pid,
+        "slot_count": slot_count,
+        "post_mode": post_mode,
+        "slots": created_rows,
+    }
+
+
+def list_scheduled_posts(
+    product_id: int | None = None,
+    status: str | None = None,
+    db_path: Path | str | None = None,
+) -> list[dict[str, Any]]:
+    query = """
+        SELECT sp.*, p.name AS product_name, p.url AS product_url
+        FROM scheduled_posts sp
+        JOIN products p ON p.id = sp.product_id
+        WHERE 1=1
+    """
+    params: list[Any] = []
+    if product_id is not None:
+        query += " AND sp.product_id = ?"
+        params.append(product_id)
+    if status:
+        query += " AND sp.status = ?"
+        params.append(status)
+    query += " ORDER BY sp.scheduled_time ASC, sp.id ASC"
+
+    with db_session(db_path) as conn:
+        rows = conn.execute(query, params).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_scheduled_post(post_id: int, db_path: Path | str | None = None) -> dict[str, Any] | None:
+    with db_session(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT sp.*, p.name AS product_name, p.url AS product_url
+            FROM scheduled_posts sp
+            JOIN products p ON p.id = sp.product_id
+            WHERE sp.id = ?
+            """,
+            (post_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def execute_scheduled_post(post_id: int, db_path: Path | str | None = None) -> dict[str, Any]:
+    """Eksekusi upload satu scheduled post ke TikTok Studio."""
+    import tiktok_uploader
+
+    post = get_scheduled_post(post_id, db_path=db_path)
+    if not post:
+        raise ValidationError(f"Scheduled post #{post_id} tidak ditemukan.")
+
+    if post["status"] in ("scheduled", "posted", "draft"):
+        return {"status": post["status"], "message": "Task sudah dieksekusi sebelumnya."}
+
+    now_iso = _now_iso()
+    with db_session(db_path) as conn:
+        conn.execute(
+            "UPDATE scheduled_posts SET status = 'posting' WHERE id = ?",
+            (post_id,),
+        )
+
+    try:
+        res = tiktok_uploader.upload_to_tiktok_studio(
+            video_path=post["video_path"],
+            caption=post["caption"],
+            tiktok_product_id=post.get("tiktok_product_id"),
+            tiktok_link_title=post.get("tiktok_link_title"),
+            post_mode=post.get("post_mode", "schedule"),
+            scheduled_time=post.get("scheduled_time"),
+        )
+
+        final_status = res.get("status", "scheduled")
+        with db_session(db_path) as conn:
+            conn.execute(
+                """
+                UPDATE scheduled_posts
+                SET status = ?, result_message = ?, executed_at = ?
+                WHERE id = ?
+                """,
+                (final_status, res.get("message"), _now_iso(), post_id),
+            )
+        return res
+    except Exception as e:
+        err_msg = str(e)
+        with db_session(db_path) as conn:
+            conn.execute(
+                """
+                UPDATE scheduled_posts
+                SET status = 'failed', result_message = ?, executed_at = ?
+                WHERE id = ?
+                """,
+                (err_msg, _now_iso(), post_id),
+            )
+        raise

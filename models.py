@@ -19,6 +19,10 @@ class ValidationError(BotAffiliateError):
     """Raised when validation fails."""
 
 
+class UploadError(BotAffiliateError):
+    """Raised when TikTok video upload or scheduling fails."""
+
+
 @dataclass
 class ProductData:
     source: str
@@ -33,4 +37,6 @@ class ProductData:
     rating_count: int | None = None
     description: str | None = None
     shop_name: str | None = None
+    tiktok_product_id: str | None = None
+    tiktok_link_title: str | None = None
     image_urls: list[str] = field(default_factory=list)

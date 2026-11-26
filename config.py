@@ -8,10 +8,14 @@ load_dotenv()
 
 DATA_DIR = Path(os.getenv("DATA_DIR", "./data")).resolve()
 IMAGES_DIR = DATA_DIR / "images"
+VIDEOS_DIR = DATA_DIR / "videos"
 EXPORTS_DIR = DATA_DIR / "exports"
 LOGS_DIR = DATA_DIR / "logs"
-DB_PATH = DATA_DIR / "app.db"
+DATABASE_URL = os.getenv(
+    "DATABASE_URL", "postgresql://postgres@127.0.0.1:5432/bot_affiliate"
+)
 BROWSER_PROFILE_DIR = DATA_DIR / "browser_profile"
+TIKTOK_PROFILE_DIR = DATA_DIR / "tiktok_profile"
 
 import logging
 from logging.handlers import RotatingFileHandler
@@ -21,6 +25,11 @@ SCRAPE_DELAY_MIN = float(os.getenv("SCRAPE_DELAY_MIN", "3"))
 SCRAPE_DELAY_MAX = float(os.getenv("SCRAPE_DELAY_MAX", "8"))
 MAX_IMAGES = int(os.getenv("MAX_IMAGES", "20"))
 WEB_PORT = int(os.getenv("WEB_PORT", "8000"))
+TIKTOK_HEADLESS = os.getenv("TIKTOK_HEADLESS", "0").strip().lower() in ("1", "true", "yes", "on")
+TIKTOK_AI_LABEL = os.getenv("TIKTOK_AI_LABEL", "0").strip().lower() in ("1", "true", "yes", "on")
+FLOW_BURN_TEXT = os.getenv("FLOW_BURN_TEXT", "1").strip().lower() in ("1", "true", "yes", "on")
+ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL").strip()
+ELEVENLABS_MODEL_ID = os.getenv("ELEVENLABS_MODEL_ID", "eleven_multilingual_v2").strip()
 
 
 def setup_logging() -> None:
@@ -60,3 +69,10 @@ def get_anthropic_api_key() -> str:
 def get_anthropic_base_url() -> str | None:
     base_url = os.getenv("ANTHROPIC_BASE_URL", "").strip()
     return base_url if base_url else None
+
+
+def get_elevenlabs_api_key() -> str:
+    key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+    if not key:
+        raise ValueError("ELEVENLABS_API_KEY belum disetel. Isi di file .env untuk voiceover otomatis.")
+    return key

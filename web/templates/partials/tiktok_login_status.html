@@ -1,0 +1,12 @@
+{% if login_status.logged_in %}
+  <span style="display:inline-flex; align-items:center; gap:6px; background:#dcfce7; color:#15803d; padding:5px 10px; border-radius:999px; font-size:0.78rem; font-weight:600;">
+    ✓ Sesi TikTok aktif ({{ login_status.cookies_count }} cookie)
+  </span>
+{% else %}
+  <span style="display:inline-flex; align-items:center; gap:6px; background:#fef2f2; color:#b91c1c; padding:5px 10px; border-radius:999px; font-size:0.78rem; font-weight:600;">
+    ✗ Belum login TikTok
+  </span>
+{% endif %}
+<span style="font-size:0.72rem; color:var(--text-muted); margin-left:4px;">
+  {{ login_status.message }}{% if checked_at %} &middot; dicek {{ checked_at }}{% endif %}
+</span>

@@ -247,6 +247,14 @@ th {
   font-size: 0.875rem;
 }
 
+.htmx-indicator {
+  display: none;
+}
+.htmx-request .htmx-indicator,
+.htmx-request.htmx-indicator {
+  display: inline;
+}
+
 .checklist-group {
   display: flex;
   gap: 16px;

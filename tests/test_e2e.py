@@ -10,10 +10,10 @@ import config
 import db
 
 
-@pytest.fixture(scope="module")
-def live_server(tmp_path_factory):
-    temp_dir = tmp_path_factory.mktemp("e2e_data")
-    db_file = temp_dir / "app.db"
+@pytest.fixture
+def live_server(tmp_path):
+    temp_dir = tmp_path / "e2e_data"
+    temp_dir.mkdir(parents=True, exist_ok=True)
     images_dir = temp_dir / "images"
     exports_dir = temp_dir / "exports"
 
@@ -21,10 +21,10 @@ def live_server(tmp_path_factory):
     os.environ["WEB_PORT"] = "8009"
 
     config.DATA_DIR = temp_dir
-    config.DB_PATH = db_file
     config.IMAGES_DIR = images_dir
     config.EXPORTS_DIR = exports_dir
-    db.init_db(db_file)
+    config.VIDEOS_DIR = temp_dir / "videos"
+    db.init_db()
 
     # Pre-populate kalodata_cache to keep E2E tests hermetic and offline
     import time
@@ -47,11 +47,14 @@ def live_server(tmp_path_factory):
             "url": "https://shop.tiktok.com/view/product/1734952346944177689",
         }
     ]
-    with db.db_session(db_file) as conn:
+    with db.db_session() as conn:
         conn.execute(
             """
-            INSERT OR REPLACE INTO kalodata_cache (cache_key, response_json, created_at)
+            INSERT INTO kalodata_cache (cache_key, response_json, created_at)
             VALUES (?, ?, ?)
+            ON CONFLICT (cache_key) DO UPDATE
+            SET response_json = EXCLUDED.response_json,
+                created_at = EXCLUDED.created_at
             """,
             ("rank:ID:last7Day:::1:15:revenue:False", json.dumps({"items": sample_items, "total_count": 1}), int(time.time())),
         )
@@ -69,7 +72,7 @@ def live_server(tmp_path_factory):
             "--log-level",
             "warning",
         ],
-        env=os.environ,
+        env={**os.environ, "DATABASE_URL": config.DATABASE_URL},
     )
 
     # Wait for server to be responsive

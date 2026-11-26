@@ -998,8 +998,9 @@ def import_trending_product(item: dict[str, Any], db_path: Path | str | None = N
             for step in ["clips", "voiceover", "edited", "uploaded"]:
                 conn.execute(
                     """
-                    INSERT OR IGNORE INTO checklist (product_id, step, done, updated_at)
+                    INSERT INTO checklist (product_id, step, done, updated_at)
                     VALUES (?, ?, 0, ?)
+                    ON CONFLICT (product_id, step) DO NOTHING
                     """,
                     (product_id, step, scraped_at),
                 )
@@ -1019,8 +1020,11 @@ def import_trending_product(item: dict[str, Any], db_path: Path | str | None = N
                 for idx, pth in enumerate(saved, start=1):
                     conn.execute(
                         """
-                        INSERT OR REPLACE INTO images (product_id, position, remote_url, local_path)
+                        INSERT INTO images (product_id, position, remote_url, local_path)
                         VALUES (?, ?, ?, ?)
+                        ON CONFLICT (product_id, position) DO UPDATE
+                        SET remote_url = EXCLUDED.remote_url,
+                            local_path = EXCLUDED.local_path
                         """,
                         (product_id, idx, img_urls[idx - 1] if idx - 1 < len(img_urls) else None, str(pth)),
                     )

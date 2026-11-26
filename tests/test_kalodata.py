@@ -25,11 +25,8 @@ def test_is_kalodata_configured(monkeypatch):
 
 
 def test_fetch_trending_products_mocked(tmp_path, monkeypatch):
-    test_db = tmp_path / "test_kalo_fetch.db"
     import db
-    import config
-    db.init_db(test_db)
-    monkeypatch.setattr(config, "DB_PATH", test_db)
+    db.init_db()
     monkeypatch.setenv("KALODATA_API_KEY", "test-key-123")
 
     mock_resp = {
@@ -61,11 +58,8 @@ def test_fetch_trending_products_mocked(tmp_path, monkeypatch):
 
 
 def test_fetch_trending_insufficient_credits(tmp_path, monkeypatch):
-    test_db = tmp_path / "test_kalo_insufficient.db"
     import db
-    import config
-    db.init_db(test_db)
-    monkeypatch.setattr(config, "DB_PATH", test_db)
+    db.init_db()
     monkeypatch.setenv("KALODATA_API_KEY", "test-key-123")
 
     with patch("kalodata._api_request", side_effect=RuntimeError("Insufficient credit balance. Please recharge and try again.")):

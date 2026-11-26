@@ -126,7 +126,7 @@ def test_export_prompt(test_db_path, tmp_path, monkeypatch):
         conn.execute(
             """
             INSERT INTO video_prompts (product_id, version, style, duration, model, plan_json, created_at)
-            VALUES (?, 1, 'santai', 24, 'test-model', ?, datetime('now'))
+            VALUES (?, 1, 'santai', 24, 'test-model', ?, now())
             """,
             (prod_id, json.dumps(plan)),
         )

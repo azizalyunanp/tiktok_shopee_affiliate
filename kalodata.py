@@ -85,8 +85,11 @@ def _set_cache(key: str, data: Any, db_path: Path | str | None = None) -> None:
         with db_session(db_path) as conn:
             conn.execute(
                 """
-                INSERT OR REPLACE INTO kalodata_cache (cache_key, response_json, created_at)
+                INSERT INTO kalodata_cache (cache_key, response_json, created_at)
                 VALUES (?, ?, ?)
+                ON CONFLICT (cache_key) DO UPDATE
+                SET response_json = EXCLUDED.response_json,
+                    created_at = EXCLUDED.created_at
                 """,
                 (key, json.dumps(data), now),
             )
@@ -458,8 +461,9 @@ def import_kalodata_product(
         for step in ["clips", "voiceover", "edited", "uploaded"]:
             conn.execute(
                 """
-                INSERT OR IGNORE INTO checklist (product_id, step, done, updated_at)
+                INSERT INTO checklist (product_id, step, done, updated_at)
                 VALUES (?, ?, 0, ?)
+                ON CONFLICT (product_id, step) DO NOTHING
                 """,
                 (product_id, step, scraped_at),
             )
@@ -475,8 +479,11 @@ def import_kalodata_product(
                 remote = image_urls[idx - 1] if idx - 1 < len(image_urls) else None
                 conn.execute(
                     """
-                    INSERT OR REPLACE INTO images (product_id, position, remote_url, local_path)
+                    INSERT INTO images (product_id, position, remote_url, local_path)
                     VALUES (?, ?, ?, ?)
+                    ON CONFLICT (product_id, position) DO UPDATE
+                    SET remote_url = EXCLUDED.remote_url,
+                        local_path = EXCLUDED.local_path
                     """,
                     (product_id, idx, remote, str(f)),
                 )

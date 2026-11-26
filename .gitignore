@@ -15,6 +15,7 @@ htmlcov/
 .env
 *.env
 .tiktok_session.json
+.tiktok_session.json.tmp
 .auth_tiktok/
 
 # Application Data & Database

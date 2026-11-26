@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+
+{% block title %}Jadwal Post TikTok{% endblock %}
+
+{% block content %}
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+  <div>
+    <h2 style="margin-bottom:4px;">📅 Jadwal Post TikTok Studio</h2>
+    <p style="font-size:0.85rem; color:var(--text-muted); margin:0;">
+      Antrean upload otomatis ke TikTok Studio dengan tautan produk Showcase (keranjang kuning).
+    </p>
+  </div>
+  <div id="tiktok-login-status">
+    {% include "partials/tiktok_login_status.html" %}
+  </div>
+</div>
+
+<div class="card" style="margin-bottom:16px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+    <div style="font-size:0.82rem; color:var(--text-muted); max-width:520px;">
+      Bot memakai sesi Playwright sendiri (<code>.tiktok_session.json</code>), <strong>bukan</strong> cookie Chrome yang Anda pakai sehari-hari.
+      Klik <em>Login / Perbarui Sesi</em> &rarr; jendela Chromium terbuka &rarr; login (scan QR) &rarr; <strong>tutup jendela itu sendiri</strong> saat sudah selesai.
+    </div>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <button class="btn btn-secondary btn-sm" hx-post="/tiktok/login" hx-target="#tiktok-login-notice" hx-swap="innerHTML"
+              hx-indicator="#login-busy">
+        🔓 Login / Perbarui Sesi TikTok
+      </button>
+      <button class="btn btn-secondary btn-sm" hx-get="/schedules/login-status" hx-target="#tiktok-login-status" hx-swap="innerHTML"
+              hx-indicator="#status-busy">
+        ↻ Cek Status
+      </button>
+      <span id="status-busy" class="htmx-indicator" style="font-size:0.72rem; color:var(--text-muted);">memeriksa…</span>
+      <span id="login-busy" class="htmx-indicator" style="font-size:0.72rem; color:var(--text-muted);">membuka jendela…</span>
+    </div>
+  </div>
+  <div id="tiktok-login-notice" style="margin-top:10px;"></div>
+</div>
+
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+    <h3 style="margin:0;">Daftar Antrean ({{ posts|length }})</h3>
+    <form method="get" action="/schedules" style="display:flex; gap:8px; align-items:center;">
+      <select name="status" class="form-control" style="width:auto; font-size:0.8rem;" onchange="this.form.submit()">
+        <option value="">Semua Status</option>
+        {% for s in ['pending', 'posting', 'scheduled', 'posted', 'draft', 'failed', 'cancelled'] %}
+          <option value="{{ s }}" {% if current_status == s %}selected{% endif %}>{{ s }}</option>
+        {% endfor %}
+      </select>
+    </form>
+  </div>
+
+  {% if posts %}
+  <div style="overflow-x:auto;">
+    <table style="width:100%; border-collapse:collapse;">
+      <thead>
+        <tr style="border-bottom:2px solid var(--border); text-align:left;">
+          <th style="padding:8px 6px; font-size:0.8rem;">Produk</th>
+          <th style="padding:8px 6px; font-size:0.8rem;">Jadwal</th>
+          <th style="padding:8px 6px; font-size:0.8rem;">Caption &amp; Video</th>
+          <th style="padding:8px 6px; font-size:0.8rem;">Status</th>
+          <th style="padding:8px 6px; font-size:0.8rem; text-align:right;">Aksi</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for post in posts %}
+          {% include "partials/schedule_row.html" %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <p style="font-size:0.875rem; color:var(--text-muted); margin-top:8px;">
+      Belum ada jadwal. Buka halaman detail produk dan gunakan kotak <strong>"Jadwalkan Post TikTok"</strong>.
+    </p>
+  {% endif %}
+</div>
+{% endblock %}

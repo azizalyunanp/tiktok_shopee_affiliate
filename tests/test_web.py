@@ -16,14 +16,14 @@ from web.app import app
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    db_file = tmp_path / "test_web.db"
     img_dir = tmp_path / "images"
     export_dir = tmp_path / "exports"
-    monkeypatch.setattr(config, "DB_PATH", db_file)
+    video_dir = tmp_path / "videos"
     monkeypatch.setattr(config, "IMAGES_DIR", img_dir)
     monkeypatch.setattr(config, "EXPORTS_DIR", export_dir)
+    monkeypatch.setattr(config, "VIDEOS_DIR", video_dir)
 
-    db.init_db(db_file)
+    db.init_db()
     with TestClient(app) as tc:
         yield tc
 
@@ -238,3 +238,126 @@ def test_generate_job_and_prompt_view(client):
         assert json_res.status_code == 200
         data = json.loads(json_res.content)
         assert data["video_title"] == "Earphone Canggih"
+
+
+def test_generate_flow_without_voiceover_default(client):
+    prod_id = services.add_manual_product(
+        {"name": "Parfum Santal", "price": 150000, "sold": 500, "rating": 4.9},
+        [],
+    )
+
+    plan = {
+        "product_id": prod_id,
+        "video_title": "Parfum Santal Mewah",
+        "aspect_ratio": "9:16",
+        "total_duration_sec": 12,
+        "has_voiceover": False,
+        "audio_type": "commercial_music",
+        "music_style": "Upbeat modern commercial pop-house, luxury chill beats, 115 BPM",
+        "hook": "Wangi parfum pria mewah tahan lama",
+        "scenes": [
+            {
+                "scene_no": 1,
+                "duration_sec": 6,
+                "visual_type": "ai_clip",
+                "reference_image": None,
+                "flow_prompt": {
+                    "subject": "Product hero shot",
+                    "concept": "faceless",
+                    "on_screen_text": "Parfum Santal Mewah",
+                    "sound_effects": "Clean bass drop",
+                    "voiceover": None,
+                },
+                "camera_motion": "slow zoom in",
+                "on_screen_text": "Parfum Santal Mewah",
+                "voiceover": None,
+                "sound_effects": "Clean bass drop",
+            },
+            {
+                "scene_no": 2,
+                "duration_sec": 6,
+                "visual_type": "ai_clip",
+                "reference_image": None,
+                "flow_prompt": {
+                    "subject": "Hand mist spray",
+                    "concept": "faceless",
+                    "on_screen_text": "Klik Keranjang Kuning",
+                    "sound_effects": "Crisp spray sound effect",
+                    "voiceover": None,
+                },
+                "camera_motion": "slow pan",
+                "on_screen_text": "Klik Keranjang Kuning",
+                "voiceover": None,
+                "sound_effects": "Crisp spray sound effect",
+            },
+        ],
+        "voiceover_full": None,
+        "caption": "Parfum mewah tahan lama buat kamu!",
+        "hashtags": ["#parfum", "#affiliate"],
+        "cta": "Klik keranjang kuning sekarang!",
+        "disclosure": {"ai_generated": True, "affiliate": True},
+        "claims_used": [],
+    }
+
+    with patch("generator.generate_video_plan", return_value=plan):
+        # Trigger generate without voiceover (default unchecked)
+        gen_res = client.post(
+            f"/products/{prod_id}/generate",
+            data={"style": "santai", "duration": 12},
+        )
+        assert gen_res.status_code == 200
+
+        time.sleep(0.3)
+
+        view_res = client.get(f"/products/{prod_id}/prompts/1")
+        assert view_res.status_code == 200
+        assert "Musik Marketing Profesional" in view_res.text
+        assert "SOUND EFFECTS / AUDIO CUE:" in view_res.text
+
+
+def test_open_video_folder_endpoint(client):
+    with patch("services.open_folder_in_os", return_value=True) as mock_open:
+        res = client.post("/products/19/prompts/1/open-folder")
+        assert res.status_code == 200
+        assert "Folder dibuka" in res.text
+        assert mock_open.call_count == 1
+
+
+def test_product_detail_shows_tiktok_form(client):
+    prod_id = services.add_manual_product({"name": "Produk TikTok UI", "price": 25000}, [])
+    res = client.get(f"/products/{prod_id}")
+    assert res.status_code == 200
+    assert "TikTok Product ID" in res.text
+    assert "Buat Batch Jadwal Post" in res.text
+
+
+def test_save_tiktok_info_endpoint(client):
+    prod_id = services.add_manual_product({"name": "Produk ID Panjang Sekali", "price": 10000}, [])
+    res = client.post(
+        f"/products/{prod_id}/tiktok-info",
+        data={"tiktok_product_id": "1737767276926698984", "tiktok_link_title": ""},
+    )
+    assert res.status_code == 200
+    prod = services.get_product(prod_id)
+    assert prod["tiktok_product_id"] == "1737767276926698984"
+    # title defaulted to first 30 chars of product name
+    assert prod["tiktok_link_title"] == "Produk ID Panjang Sekali"[:30]
+
+
+def test_schedules_page_renders(client, monkeypatch, tmp_path):
+    import tiktok_uploader
+
+    monkeypatch.setattr(tiktok_uploader, "SESSION_FILE", tmp_path / "nope.json")
+    res = client.get("/schedules")
+    assert res.status_code == 200
+    assert "Jadwal Post TikTok Studio" in res.text
+    assert "Belum login TikTok" in res.text
+
+
+def test_create_schedule_endpoint_requires_video(client):
+    prod_id = services.add_manual_product(
+        {"name": "Tanpa Video", "tiktok_product_id": "123"}, []
+    )
+    res = client.post(f"/products/{prod_id}/schedule", data={"slot_count": 2, "post_mode": "schedule"})
+    assert res.status_code == 200
+    assert "Belum ada video" in res.text

@@ -2,7 +2,7 @@
 
 ## 1. Ringkasan
 
-Tool lokal (CLI dan web UI) yang mengambil data dan foto produk marketplace (Shopee), lalu memakai Claude API untuk menghasilkan **JSON prompt video faceless** per produk. Semua data produk dan hasil prompt disimpan di database SQLite dan bisa diekspor ke file JSON.
+Tool lokal (CLI dan web UI) yang mengambil data dan foto produk marketplace (Shopee), lalu memakai Claude API untuk menghasilkan **JSON prompt video faceless** per produk. Semua data produk dan hasil prompt disimpan di database PostgreSQL dan bisa diekspor ke file JSON.
 
 Pembuatan video dilakukan **manual** oleh pengguna di Google Flow (langganan Google AI Pro). Tool ini hanya menyiapkan bahan: data produk, foto referensi, dan prompt per scene. Web UI lokal dipakai untuk mengelola produk, menyalin prompt per scene ke Flow, dan melacak progres produksi.
 
@@ -15,7 +15,7 @@ Pembuatan video dilakukan **manual** oleh pengguna di Google Flow (langganan Goo
 ## 3. Tujuan
 
 - G1: Dari satu URL produk, hasilkan data produk + foto + satu paket prompt video siap pakai dalam satu perintah.
-- G2: Simpan semuanya di SQLite, dengan riwayat versi prompt per produk.
+- G2: Simpan semuanya di PostgreSQL, dengan riwayat versi prompt per produk.
 - G3: Output prompt mudah dipakai manual: tiap scene punya prompt Flow (Inggris), teks layar, dan voice over (Indonesia).
 - G4: Output hanya memakai fakta dari data produk, tanpa testimoni atau klaim buatan.
 

@@ -1,0 +1,252 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import flow_runner
+
+
+def test_format_flow_prompt_text_dict():
+    raw_prompt = {
+        "subject": "Minimalist stainless steel tumbler bottle",
+        "environment": "Modern wooden table near morning window",
+        "motion": "Slow smooth pan left",
+        "camera": "Eye-level close-up",
+        "lighting": "Natural morning soft sunlight",
+        "style": "Photorealistic commercial",
+    }
+    res = flow_runner.format_flow_prompt_text(raw_prompt)
+    assert "Minimalist stainless steel tumbler bottle" in res
+    assert "Modern wooden table" in res
+    assert "100% faceless" in res
+
+
+def test_build_scene_args_product_photo(tmp_path, monkeypatch):
+    monkeypatch.setattr(flow_runner.config, "IMAGES_DIR", tmp_path)
+    prod_dir = tmp_path / "14"
+    prod_dir.mkdir(parents=True)
+    fake_img = prod_dir / "01.jpg"
+    fake_img.write_text("fake image content")
+
+    scene = {
+        "scene_no": 1,
+        "duration_sec": 5,
+        "visual_type": "product_photo",
+        "reference_image": "01.jpg",
+        "flow_prompt": {"subject": "Coffee mug hero shot"},
+    }
+
+    cmd = flow_runner.build_scene_args(scene, product_id=14, folder_name="test_folder")
+    assert "flow-ingredients-to-video" in cmd
+    assert "--image" in cmd
+    assert str(fake_img) in cmd
+    assert "--duration" in cmd
+    assert "5" in cmd
+
+
+def test_build_scene_args_ai_clip():
+    scene = {
+        "scene_no": 2,
+        "duration_sec": 6,
+        "visual_type": "ai_clip",
+        "reference_image": None,
+        "flow_prompt": {"subject": "Pouring hot coffee into mug with steam"},
+    }
+
+    cmd = flow_runner.build_scene_args(scene, product_id=14, folder_name="test_folder")
+    assert "flow-text-to-video" in cmd
+    assert "--image" not in cmd
+    assert "--duration" in cmd
+    assert "6" in cmd
+
+
+def test_build_scene_args_with_chained_image(tmp_path):
+    chained_frame = tmp_path / "last_frame_s1.jpg"
+    chained_frame.write_text("frame data")
+
+    scene = {
+        "scene_no": 2,
+        "duration_sec": 6,
+        "visual_type": "ai_clip",
+        "reference_image": None,
+        "flow_prompt": {"subject": "Hand picking up product"},
+    }
+
+    cmd = flow_runner.build_scene_args(
+        scene,
+        product_id=14,
+        folder_name="test_folder",
+        chained_image_path=chained_frame,
+    )
+    assert "flow-ingredients-to-video" in cmd
+    assert "--image" in cmd
+    assert str(chained_frame) in cmd
+
+
+def test_check_flow_status_success():
+    fake_json = json.dumps({
+        "extensionConnected": True,
+        "loggedIn": True,
+        "grokVisible": True,
+        "plan": "free",
+        "usage": {"video": 2, "image": 5},
+    })
+    mock_proc = MagicMock()
+    mock_proc.stdout = fake_json
+    mock_proc.returncode = 0
+
+    with patch("subprocess.run", return_value=mock_proc):
+        st = flow_runner.check_flow_status()
+        assert st["installed"] is True
+        assert st["connected"] is True
+        assert st["logged_in"] is True
+        assert st["ready"] is True
+
+
+def test_build_scene_args_fallback_to_next_image_when_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr(flow_runner.config, "IMAGES_DIR", tmp_path)
+    prod_dir = tmp_path / "1"
+    prod_dir.mkdir(parents=True)
+    img2 = prod_dir / "02.jpg"
+    img2.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 50)
+
+    scene = {
+        "scene_no": 1,
+        "duration_sec": 5,
+        "visual_type": "product_photo",
+        "reference_image": "01.jpg",
+        "flow_prompt": {"subject": "Hero shot"},
+    }
+    cmd = flow_runner.build_scene_args(scene, product_id=1, folder_name="test_folder")
+    assert "flow-ingredients-to-video" in cmd
+    assert str(img2) in cmd
+
+
+def test_build_scene_args_fallback_to_next_image_when_corrupt(tmp_path, monkeypatch):
+    monkeypatch.setattr(flow_runner.config, "IMAGES_DIR", tmp_path)
+    prod_dir = tmp_path / "1"
+    prod_dir.mkdir(parents=True)
+    (prod_dir / "01.jpg").write_text("dummy image")
+    img2 = prod_dir / "02.jpg"
+    img2.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 50)
+
+    scene = {
+        "scene_no": 1,
+        "duration_sec": 5,
+        "visual_type": "product_photo",
+        "reference_image": "01.jpg",
+        "flow_prompt": {"subject": "Hero shot"},
+    }
+    cmd = flow_runner.build_scene_args(scene, product_id=1, folder_name="test_folder")
+    assert "flow-ingredients-to-video" in cmd
+    assert str(img2) in cmd
+
+
+def test_burn_scene_text_builds_drawtext_cmd(tmp_path):
+    src = tmp_path / "scene_01.mp4"
+    src.write_bytes(b"fake mp4")
+    out = tmp_path / "burned_01.mp4"
+
+    def fake_run(cmd, **kwargs):
+        out.write_bytes(b"burned mp4")
+        m = MagicMock()
+        m.returncode = 0
+        return m
+
+    with patch("subprocess.run", side_effect=fake_run) as mock_run:
+        res = flow_runner.burn_scene_text(src, "Bahan Katun Adem & Nyaman", out)
+        assert res == out
+        assert out.exists()
+        cmd = mock_run.call_args[0][0]
+        assert "ffmpeg" in cmd[0]
+        vf_arg = cmd[cmd.index("-vf") + 1]
+        assert "drawtext=" in vf_arg
+        assert "y=h*0.68-text_h/2" in vf_arg
+
+
+def test_merge_scene_videos_respects_flow_burn_text(tmp_path, monkeypatch):
+    s1 = tmp_path / "s1.mp4"
+    s1.write_bytes(b"raw")
+    out = tmp_path / "final.mp4"
+
+    called = []
+
+    def fake_burn(vp, txt, dst):
+        called.append((vp, txt))
+        dst.write_bytes(b"burned")
+        return dst
+
+    monkeypatch.setattr(flow_runner, "burn_scene_text", fake_burn)
+    monkeypatch.setattr(flow_runner.config, "FLOW_BURN_TEXT", True)
+    flow_runner.merge_scene_videos([s1], out, scene_texts=["Klik Keranjang Kuning"])
+    assert len(called) == 1
+    assert out.read_bytes() == b"burned"
+
+    called.clear()
+    monkeypatch.setattr(flow_runner.config, "FLOW_BURN_TEXT", False)
+    flow_runner.merge_scene_videos([s1], out, scene_texts=["Klik Keranjang Kuning"])
+    assert called == []
+    assert out.read_bytes() == b"raw"
+
+
+def test_synthesize_voiceover_elevenlabs_success(tmp_path, monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_test_123")
+    out = tmp_path / "vo.mp3"
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.content = b"ID3fake_mp3_bytes"
+
+    with patch("flow_runner.httpx.post", return_value=mock_resp) as mock_post:
+        res = flow_runner.synthesize_voiceover_elevenlabs("Halo kak, cek keranjang kuning!", out)
+        assert res == out
+        assert out.read_bytes() == b"ID3fake_mp3_bytes"
+        assert mock_post.call_args[1]["headers"]["xi-api-key"] == "sk_test_123"
+
+
+def test_attach_voiceover_to_clip_applies_atempo_when_audio_longer(tmp_path, monkeypatch):
+    vid = tmp_path / "clip.mp4"
+    aud = tmp_path / "vo.mp3"
+    out = tmp_path / "out.mp4"
+    vid.write_bytes(b"v")
+    aud.write_bytes(b"a")
+
+    durs = iter([5.0, 6.0])
+    monkeypatch.setattr(flow_runner, "_get_media_duration", lambda p: next(durs))
+
+    def fake_run(cmd, **kwargs):
+        out.write_bytes(b"merged")
+        m = MagicMock()
+        m.returncode = 0
+        return m
+
+    with patch("subprocess.run", side_effect=fake_run) as mock_run:
+        res = flow_runner.attach_voiceover_to_clip(vid, aud, out)
+        assert res == out
+        cmd = mock_run.call_args[0][0]
+        af = cmd[cmd.index("-filter:a") + 1]
+        assert "atempo=1.200" in af
+        assert "apad" in af
+
+
+def test_merge_scene_videos_attaches_voiceover_when_key_set(tmp_path, monkeypatch):
+    s1 = tmp_path / "s1.mp4"
+    s1.write_bytes(b"raw")
+    out = tmp_path / "final.mp4"
+
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_test_123")
+    monkeypatch.setattr(flow_runner.config, "FLOW_BURN_TEXT", False)
+
+    def fake_synth(txt, dst, **kwargs):
+        dst.write_bytes(b"mp3")
+        return dst
+
+    def fake_attach(vp, mp3, dst):
+        dst.write_bytes(b"with_vo")
+        return dst
+
+    monkeypatch.setattr(flow_runner, "synthesize_voiceover_elevenlabs", fake_synth)
+    monkeypatch.setattr(flow_runner, "attach_voiceover_to_clip", fake_attach)
+
+    flow_runner.merge_scene_videos([s1], out, scene_voiceovers=["Cek keranjang kuning sekarang!"])
+    assert out.read_bytes() == b"with_vo"

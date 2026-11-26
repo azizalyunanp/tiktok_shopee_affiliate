@@ -1,0 +1,29 @@
+<div style="background:#f0fdf4; border:1px solid #86efac; border-radius:8px; padding:14px; margin-top:12px;">
+  <div style="font-weight:600; color:#15803d; margin-bottom:8px;">
+    ✓ Batch jadwal berhasil dibuat ({{ result.slot_count }} slot, mode: {{ result.post_mode }})
+  </div>
+  <div style="font-size:0.8rem; color:#166534; margin-bottom:10px;">
+    Batch: <code>{{ result.batch_id }}</code> | Produk: <strong>{{ result.product_name }}</strong>
+  </div>
+  <table style="width:100%; border-collapse:collapse; font-size:0.82rem;">
+    <thead>
+      <tr style="border-bottom:1px solid #bbf7d0; text-align:left;">
+        <th style="padding:6px;">Slot</th>
+        <th style="padding:6px;">Jadwal Tayang</th>
+        <th style="padding:6px;">Video</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for s in result.slots %}
+      <tr style="border-bottom:1px solid #dcfce7;">
+        <td style="padding:6px; font-weight:600;">#{{ s.slot_no }}</td>
+        <td style="padding:6px;">{{ s.scheduled_time }}</td>
+        <td style="padding:6px; font-size:0.75rem; color:#4b5563;">{{ s.video_path.split('/')[-1] }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div style="margin-top:12px;">
+    <a href="/schedules" class="btn btn-sm">Lihat Semua Jadwal &rarr;</a>
+  </div>
+</div>

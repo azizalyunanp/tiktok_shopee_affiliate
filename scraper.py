@@ -405,8 +405,9 @@ def scrape_and_save(
         for step in ["clips", "voiceover", "edited", "uploaded"]:
             conn.execute(
                 """
-                INSERT OR IGNORE INTO checklist (product_id, step, done, updated_at)
+                INSERT INTO checklist (product_id, step, done, updated_at)
                 VALUES (?, ?, 0, ?)
+                ON CONFLICT (product_id, step) DO NOTHING
                 """,
                 (product_id, step, scraped_at),
             )
@@ -418,8 +419,11 @@ def scrape_and_save(
             for idx, pth in enumerate(saved_paths, start=1):
                 conn.execute(
                     """
-                    INSERT OR REPLACE INTO images (product_id, position, remote_url, local_path)
+                    INSERT INTO images (product_id, position, remote_url, local_path)
                     VALUES (?, ?, ?, ?)
+                    ON CONFLICT (product_id, position) DO UPDATE
+                    SET remote_url = EXCLUDED.remote_url,
+                        local_path = EXCLUDED.local_path
                     """,
                     (
                         product_id,

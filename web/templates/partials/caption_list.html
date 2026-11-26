@@ -1,7 +1,9 @@
 {% if captions %}
   <div style="display:flex; flex-direction:column; gap:12px;">
     {% for item in captions %}
-      {% set full_text = item.caption ~ '\n\n' ~ (' '.join(item.hashtags)) ~ '\n\n' ~ item.cta %}
+      {% set item_hook = item.caption_hook or '' %}
+      {% set item_body = (item_hook ~ '\n\n' ~ item.caption) if item_hook and not item.caption.lower().startswith(item_hook.lower()) else item.caption %}
+      {% set full_text = item_body ~ '\n\n' ~ item.cta ~ '\n\n' ~ (' '.join(item.hashtags)) %}
       <div style="background:#f8fafc; border:1px solid var(--border); border-radius:6px; padding:12px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
           <span style="font-size:0.75rem; font-weight:700; color:var(--primary); background:#e0e7ff; padding:2px 8px; border-radius:4px;">

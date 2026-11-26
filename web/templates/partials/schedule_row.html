@@ -1,0 +1,38 @@
+{% set st = post.status %}
+<tr id="post-row-{{ post.id }}"
+    {% if st == 'posting' or (st == 'pending' and job_id) %}hx-get="/schedules/{{ post.id }}/row" hx-trigger="load delay:4s" hx-target="this" hx-swap="outerHTML"{% endif %}>
+  <td style="padding:8px 6px; font-size:0.8rem;">
+    <a href="/products/{{ post.product_id }}" style="font-weight:600; color:#1d4ed8;">{{ post.product_name }}</a>
+    <div style="font-size:0.7rem; color:var(--text-muted);">Slot #{{ post.slot_no }} &middot; {{ post.batch_id }}</div>
+  </td>
+  <td style="padding:8px 6px; font-size:0.8rem; white-space:nowrap;">{{ post.scheduled_time }}</td>
+  <td style="padding:8px 6px; font-size:0.75rem; max-width:260px;">
+    <div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:#374151;" title="{{ post.caption }}">{{ post.caption }}</div>
+    <div style="font-size:0.7rem; color:var(--text-muted);">{{ post.video_path.split('/')[-1] }} &middot; {{ post.post_mode }}</div>
+  </td>
+  <td style="padding:8px 6px;">
+    {% if st == 'pending' %}<span class="badge badge-new">pending</span>
+    {% elif st == 'posting' %}<span class="badge badge-video_done">posting…</span>
+    {% elif st == 'scheduled' %}<span class="badge badge-posted">scheduled</span>
+    {% elif st == 'posted' %}<span class="badge badge-posted">posted</span>
+    {% elif st == 'draft' %}<span class="badge badge-prompted">draft</span>
+    {% elif st == 'failed' %}<span class="badge" style="background:#fee2e2; color:#b91c1c;">failed</span>
+    {% elif st == 'cancelled' %}<span class="badge" style="background:#f3f4f6; color:#6b7280;">cancelled</span>
+    {% else %}<span class="badge">{{ st }}</span>{% endif %}
+    {% if post.result_message %}
+      <div style="font-size:0.7rem; color:{% if st == 'failed' %}#b91c1c{% else %}#4b5563{% endif %}; margin-top:4px;">{{ post.result_message }}</div>
+    {% endif %}
+  </td>
+  <td style="padding:8px 6px; text-align:right; white-space:nowrap;">
+    {% if st == 'pending' %}
+      <button class="btn btn-sm" hx-post="/schedules/{{ post.id }}/execute" hx-target="closest tr" hx-swap="outerHTML"
+              hx-confirm="Mulai upload video ini ke TikTok Studio sekarang?">▶ Jalankan</button>
+      <button class="btn btn-secondary btn-sm" hx-post="/schedules/{{ post.id }}/cancel" hx-target="closest tr" hx-swap="outerHTML">Batal</button>
+    {% elif st == 'failed' %}
+      <button class="btn btn-secondary btn-sm" hx-post="/schedules/{{ post.id }}/execute" hx-target="closest tr" hx-swap="outerHTML">↻ Coba Lagi</button>
+    {% elif st == 'posting' %}
+      <span style="font-size:0.75rem; color:var(--text-muted);">Memproses…</span>
+      {% if job_id %}<span hx-get="/schedules/{{ post.id }}/row?job_id={{ job_id }}" hx-trigger="load delay:5s" hx-target="closest tr" hx-swap="outerHTML"></span>{% endif %}
+    {% endif %}
+  </td>
+</tr>

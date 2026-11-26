@@ -4,8 +4,13 @@
 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
   <div>
     <h2>Hasil Prompt: {{ product.name }}</h2>
-    <div style="font-size:0.875rem; color:var(--text-muted);">
-      Versi {{ prompt_rec.version }} | Durasi: {{ plan.total_duration_sec }}s | Rasio: {{ plan.aspect_ratio }}
+    <div style="font-size:0.875rem; color:var(--text-muted); display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:4px;">
+      <span>Versi {{ prompt_rec.version }} | Durasi: {{ plan.total_duration_sec }}s | Rasio: {{ plan.aspect_ratio }}</span>
+      {% if plan.has_voiceover %}
+        <span class="badge" style="background:#dbeafe; color:#1e40af;">🎙️ Voiceover ID</span>
+      {% else %}
+        <span class="badge" style="background:#e0e7ff; color:#3730a3;">🎵 Musik Marketing Profesional</span>
+      {% endif %}
     </div>
   </div>
   <div style="display:flex; gap:8px; align-items:center;">
@@ -24,6 +29,19 @@
 <!-- Alert Reminder -->
 <div class="alert-banner">
   ⚠️ <strong>Pengingat Unggah TikTok:</strong> Wajib aktifkan label <em>AI-generated content</em> dan sertakan penanda <em>Kemitraan Berbayar / Affiliate</em> pada saat memposting.
+</div>
+
+<!-- Konsep Audio & Sound Marketing -->
+<div class="card" style="border-left: 4px solid #6366f1; background: #fafafa;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+    <h3 style="margin:0; font-size:1rem; color:#4338ca;">🎵 Konsep Audio & Sound Marketing</h3>
+    <span class="badge" style="background:{% if plan.has_voiceover %}#dbeafe; color:#1e40af;{% else %}#e0e7ff; color:#3730a3;{% endif %}">
+      {% if plan.has_voiceover %}Voiceover Narasi + Background Track{% else %}Musik Komersial Profesional (Tanpa Voiceover){% endif %}
+    </span>
+  </div>
+  <p style="font-size:0.875rem; margin:4px 0 0 0; color:#334155;">
+    <strong>Gaya Musik Komersial:</strong> {{ plan.music_style or "Upbeat modern commercial pop-house, luxury chill beats, 115 BPM, corporate clean aesthetic background music" }}
+  </p>
 </div>
 
 <!-- Hook & Quick Actions -->
@@ -47,6 +65,7 @@
       "camera_motion": sc.camera_motion,
       "on_screen_text": sc.on_screen_text,
       "voiceover": sc.voiceover,
+      "sound_effects": sc.sound_effects or (sc.flow_prompt.sound_effects if sc.flow_prompt is mapping else None),
       "flow_prompt": sc.flow_prompt
     } %}
     {% set _ = all_scenes_json.append(scene_copy) %}
@@ -59,6 +78,73 @@
       { } Copy Semua Format JSON
     </button>
   </div>
+</div>
+
+<!-- Google Flow Automation Card -->
+<div class="card" style="border: 2px solid #818cf8; background: #fdf4ff;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:8px;">
+    <div>
+      <h3 style="margin-bottom:4px; color:#4338ca;">⚡ Otomasi Render Google Flow (Veo / Omni Flash)</h3>
+      <p style="font-size:0.825rem; color:var(--text-muted); margin:0;">
+        Kirim seluruh scene otomatis ke Google Flow di browser dan unduh klip videonya ke komputer.
+      </p>
+    </div>
+    <div hx-get="/flow/status" hx-trigger="load, every 10s" hx-swap="innerHTML">
+      <span style="font-size:0.8rem; color:var(--text-muted);">Memeriksa koneksi...</span>
+    </div>
+  </div>
+
+  <form hx-post="/products/{{ product.id }}/prompts/{{ prompt_rec.version }}/render-flow" hx-target="#flow-job-container" hx-swap="innerHTML" style="margin-top:10px;">
+    <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+      <div style="flex:1; min-width:200px;">
+        <label for="flow-model" style="font-size:0.8rem; font-weight:600; display:block; margin-bottom:4px;">Model Google Flow:</label>
+        <select name="model" id="flow-model" class="form-control" style="font-size:0.85rem; padding:6px 10px;">
+          <option value="omni-flash" selected>Omni Flash (Cepat, Hemat Kuota, Support Frame-to-Video)</option>
+          <option value="veo-3.1-lite">Veo 3.1 Lite (Kualitas Tinggi, 8 Detik)</option>
+          <option value="veo-3.1-fast">Veo 3.1 Fast (Gerakan Halus)</option>
+        </select>
+      </div>
+      <div style="margin-top:18px;">
+        <button type="submit" class="btn" style="background:#6366f1; border-color:#6366f1;">
+          🎬 Render Semua Scene ke Google Flow
+        </button>
+      </div>
+    </div>
+    <p style="font-size:0.75rem; color:#6b7280; margin-top:8px; margin-bottom:0;">
+      ℹ️ <em>Catatan: Pastikan jendela Google Chrome dengan tab <code>https://flow.google.com</code> tetap terbuka dan terlihat di layar selama proses render berjalan.</em>
+    </p>
+  </form>
+  <div id="flow-job-container" style="margin-top:12px;"></div>
+
+  {% if has_video %}
+    <div style="margin-top:14px; padding:12px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:6px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+      <div>
+        <strong style="color:#166534; font-size:0.9rem;">🎬 Video Hasil Render Tersedia ({{ video_files|length }} file)</strong>
+        <div style="font-size:0.75rem; color:#4b5563; margin-top:2px;">
+          Lokasi: <code>data/videos/{{ product.id }}/v{{ prompt_rec.version }}/</code>
+        </div>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <button type="button" 
+                class="btn btn-secondary btn-sm"
+                hx-post="/products/{{ product.id }}/prompts/{{ prompt_rec.version }}/open-folder"
+                hx-target="#open-folder-card-msg"
+                hx-swap="innerHTML">
+          📂 Buka Folder Video
+        </button>
+        {% if 'final.mp4' in video_files %}
+          <a href="/videos/{{ product.id }}/{{ prompt_rec.version }}/final.mp4" 
+             class="btn btn-sm"
+             style="background:#16a34a; border-color:#16a34a;"
+             target="_blank"
+             download>
+            ⬇ Unduh final.mp4
+          </a>
+        {% endif %}
+        <span id="open-folder-card-msg" style="font-size:0.8rem;"></span>
+      </div>
+    </div>
+  {% endif %}
 </div>
 
 <!-- Scenes List -->
@@ -117,36 +203,65 @@
         </div>
       </div>
 
-      <!-- Voiceover -->
-      <div>
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">
-          <span style="font-size:0.75rem; font-weight:700; color:var(--text-muted);">VOICEOVER:</span>
-          <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ sc.voiceover }}">Copy</button>
+      <!-- Voiceover or Sound Effects -->
+      {% if plan.has_voiceover or sc.voiceover %}
+        <div>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">
+            <span style="font-size:0.75rem; font-weight:700; color:var(--text-muted);">VOICEOVER:</span>
+            <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ sc.voiceover or '' }}">Copy</button>
+          </div>
+          <div style="font-size:0.85rem; color:#1e293b;">{{ sc.voiceover or '-' }}</div>
         </div>
-        <div style="font-size:0.85rem; color:#1e293b;">{{ sc.voiceover }}</div>
-      </div>
+      {% else %}
+        <div>
+          <span style="font-size:0.75rem; font-weight:700; color:var(--text-muted);">SOUND EFFECTS / AUDIO CUE:</span>
+          <div style="font-size:0.85rem; color:#475569; font-style:italic;">
+            {{ sc.sound_effects or (sc.flow_prompt.sound_effects if sc.flow_prompt is mapping else "Punchy modern commercial audio sweep") }}
+          </div>
+        </div>
+      {% endif %}
     </div>
   </div>
 {% endfor %}
 
-<!-- Voiceover Full -->
+<!-- Voiceover Full or Audio Direction -->
+{% if plan.has_voiceover or plan.voiceover_full %}
 <div class="card">
   <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
     <h3>Voiceover Lengkap</h3>
-    <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ plan.voiceover_full }}">Copy Voiceover</button>
+    <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ plan.voiceover_full or '' }}">Copy Voiceover</button>
   </div>
   <p style="font-size:0.9rem; line-height:1.6;">{{ plan.voiceover_full }}</p>
 </div>
-
-<!-- Caption, Hashtags & CTA TikTok -->
-{% set full_caption_block = plan.caption ~ '\n\n' ~ (' '.join(plan.hashtags)) ~ '\n\n' ~ plan.cta %}
+{% else %}
 <div class="card">
   <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-    <h3>Deskripsi Video TikTok (Caption Utama)</h3>
-    <div style="display:flex; gap:8px;">
+    <h3>Audio & Sound Direction</h3>
+    <span class="badge" style="background:#e0e7ff; color:#3730a3;">Mode Tanpa Voiceover</span>
+  </div>
+  <p style="font-size:0.9rem; line-height:1.6; color:#475569;">
+    Video dirancang menggunakan <strong>sound gaya marketing profesional</strong> tanpa narasi suara manusia. Informasi keunggulan produk dan ajakan klik keranjang kuning disampaikan penuh melalui <strong>teks visual di layar (on-screen text)</strong> dan dinamika visual setiap scene.
+  </p>
+</div>
+{% endif %}
+
+<!-- Caption, Caption Hook, Hashtags & CTA TikTok -->
+{% set cap_hook = plan.caption_hook or plan.hook %}
+{% set cap_body = (cap_hook ~ '\n\n' ~ plan.caption) if cap_hook and not plan.caption.lower().startswith(cap_hook.lower()) else plan.caption %}
+{% set full_caption_block = cap_body ~ '\n\n' ~ plan.cta ~ '\n\n' ~ (' '.join(plan.hashtags)) %}
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+    <h3>Deskripsi Video TikTok (Caption Hook + Caption + CTA)</h3>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ cap_hook }}">Copy Caption Hook</button>
       <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ plan.caption }}">Copy Caption Saja</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ plan.cta }}">Copy CTA</button>
       <button type="button" class="btn btn-sm" data-copy="{{ full_caption_block }}">Copy Lengkap untuk TikTok</button>
     </div>
+  </div>
+  <div style="display:flex; flex-direction:column; gap:6px; margin-bottom:10px; font-size:0.85rem;">
+    <div><strong>Caption Hook:</strong> {{ cap_hook }}</div>
+    <div><strong>CTA:</strong> {{ plan.cta }}</div>
   </div>
   <p style="font-size:0.9rem; white-space:pre-line; background:#f8fafc; border:1px solid var(--border); padding:12px; border-radius:6px; line-height:1.6;">
 {{ full_caption_block }}

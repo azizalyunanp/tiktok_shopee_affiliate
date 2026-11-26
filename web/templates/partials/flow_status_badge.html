@@ -1,0 +1,8 @@
+<div style="display:inline-flex; align-items:center; gap:8px; font-size:0.8rem; padding:4px 10px; border-radius:16px; background:{% if status.connected and status.logged_in %}#dcfce7; color:#166534;{% else %}#fee2e2; color:#991b1b;{% endif %} border:1px solid currentColor;">
+  <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:{% if status.connected and status.logged_in %}#22c55e{% else %}#ef4444{% endif %};"></span>
+  {% if status.connected and status.logged_in %}
+    <span>Google Flow: <strong>Connected</strong> (Plan: {{ status.plan|upper }})</span>
+  {% else %}
+    <span>Google Flow: <strong>Not Connected</strong> (Buka flow.google.com)</span>
+  {% endif %}
+</div>

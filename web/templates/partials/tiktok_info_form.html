@@ -1,0 +1,25 @@
+<div id="tiktok-info-form">
+  <form hx-post="/products/{{ product.id }}/tiktok-info" hx-target="#tiktok-info-form" hx-swap="outerHTML">
+    <div style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom:10px;">
+      <div class="form-group" style="flex:1; min-width:200px;">
+        <label for="tiktok_product_id">TikTok Product ID <span style="font-size:0.75rem; font-weight:normal; color:var(--text-muted);">(dari modal Showcase products)</span></label>
+        <input type="text" name="tiktok_product_id" id="tiktok_product_id" class="form-control"
+               value="{{ product.tiktok_product_id or '' }}" placeholder="cth: 1737767276926698984">
+      </div>
+      <div class="form-group" style="flex:1; min-width:200px;">
+        <label for="tiktok_link_title">Judul Link Keranjang Kuning <span style="font-size:0.75rem; font-weight:normal; color:var(--text-muted);">(maks 30 karakter, kosong = otomatis)</span></label>
+        <input type="text" name="tiktok_link_title" id="tiktok_link_title" class="form-control" maxlength="30"
+               value="{{ product.tiktok_link_title or '' }}" placeholder="cth: Serum Glowing 30ml">
+      </div>
+    </div>
+    <div style="display:flex; align-items:center; gap:10px;">
+      <button type="submit" class="btn btn-secondary btn-sm">Simpan Info TikTok</button>
+      {% if saved %}
+        <span style="color:#16a34a; font-size:0.8rem; font-weight:600;">✓ Info TikTok tersimpan</span>
+      {% endif %}
+      {% if not product.tiktok_product_id %}
+        <span style="color:#b45309; font-size:0.8rem;">⚠️ Product ID wajib diisi sebelum membuat jadwal post.</span>
+      {% endif %}
+    </div>
+  </form>
+</div>

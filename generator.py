@@ -95,9 +95,11 @@ def analyze_product_images(
         "type": "text",
         "text": (
             "Analyze these real product photos strictly for video generation visual consistency. "
-            "List in 2-3 concise sentences: 1) Exact product form and packaging type (e.g. squeeze tube, cylinder pump bottle, jar, sachet, box, tumbler mug), "
-            "2) Primary body and cap colors/finish (matte, glossy, metallic), "
-            "3) Exact brand logo placement and visible prominent label text, "
+            "Ignore any external promotional banners, marketing badges, or floating shop text outside the bottle. "
+            "Extract in 2-3 concise sentences: "
+            "1) Exact packaging form and cap type (e.g. rectangular thick-glass bottle with cylindrical cap), "
+            "2) Primary body color, gradient and finish (e.g. glossy cobalt-blue to black gradient), "
+            "3) EXACT label text and GEOMETRY/PLACEMENT on the bottle surface: explicitly identify which text is at the TOP (e.g. 'EXTRAIT DE PARFUM SANTAL + NOIR' with exact symbols like '+'), which text is at the BOTTOM (e.g. bold brand 'FYNE'), and which area is clear glass. "
             "4) Physical proportions. Be strictly factual, no marketing fluff."
         ),
     })
@@ -115,11 +117,26 @@ def analyze_product_images(
 
 
 def _normalize_plan(
-    plan: dict[str, Any], default_duration: int = 24, available_images: list[str] | None = None
+    plan: dict[str, Any],
+    default_duration: int = 24,
+    available_images: list[str] | None = None,
+    has_voiceover: bool = False,
 ) -> dict[str, Any]:
     """Normalisasi alias kunci jika model menghasilkan variasi penamaan field."""
     if not isinstance(plan, dict):
         return plan
+    plan["has_voiceover"] = has_voiceover
+    if has_voiceover:
+        plan["audio_type"] = "voiceover"
+        plan.setdefault("music_style", "Upbeat subtle background acoustic beat")
+    else:
+        plan["audio_type"] = "commercial_music"
+        plan.setdefault(
+            "music_style",
+            "Upbeat modern commercial pop-house, luxury chill beats, 115 BPM, corporate clean aesthetic background music",
+        )
+        plan["voiceover_full"] = None
+
     if not plan.get("aspect_ratio"):
         plan["aspect_ratio"] = "9:16"
     if not plan.get("video_title"):
@@ -150,11 +167,23 @@ def _normalize_plan(
             if "camera_motion" not in sc:
                 sc["camera_motion"] = "slow zoom in"
 
-            # Keep delivery copy self-contained: Flow JSON also carries narration and overlay.
+            if not has_voiceover:
+                sc["voiceover"] = None
+                if not sc.get("sound_effects"):
+                    sc["sound_effects"] = "Smooth commercial audio sweep with subtle punchy beat"
+
+            # Keep delivery copy self-contained: Flow JSON also carries audio cues and overlay.
             flow_prompt = sc.get("flow_prompt")
             if isinstance(flow_prompt, dict):
                 flow_prompt.setdefault("on_screen_text", sc.get("on_screen_text", ""))
-                flow_prompt.setdefault("voiceover", sc.get("voiceover", ""))
+                if has_voiceover:
+                    flow_prompt.setdefault("voiceover", sc.get("voiceover", ""))
+                else:
+                    flow_prompt["voiceover"] = None
+                    flow_prompt.setdefault(
+                        "sound_effects",
+                        sc.get("sound_effects", "Commercial marketing audio cue with crisp sound effect"),
+                    )
                 if sc.get("visual_type") == "product_photo" and sc.get("reference_image"):
                     flow_prompt["reference_image"] = sc["reference_image"]
                     flow_prompt["reference_image_instruction"] = (
@@ -177,23 +206,27 @@ def _normalize_plan(
             if isinstance(c, dict) and c.get("source_field") not in valid_sources:
                 c["source_field"] = "description"
 
-    # Pastikan CTA dan ending scene mengarah ke 'klik keranjang kuning'
+    # Pastikan CTA, caption_hook, dan ending scene mengarah ke 'klik keranjang kuning'
+    if not plan.get("caption_hook"):
+        plan["caption_hook"] = str(plan.get("hook") or "").strip()
     if not plan.get("cta") or "keranjang kuning" not in str(plan.get("cta", "")).lower():
         plan["cta"] = "Klik keranjang kuning sekarang sebelum kehabisan!"
 
     if isinstance(scenes, list) and len(scenes) > 0:
         last_scene = scenes[-1]
         if isinstance(last_scene, dict):
-            vo = str(last_scene.get("voiceover", ""))
-            if "keranjang kuning" not in vo.lower():
-                last_scene["voiceover"] = f"{vo} Yuk klik keranjang kuning sekarang!".strip()
+            if has_voiceover:
+                vo = str(last_scene.get("voiceover", ""))
+                if "keranjang kuning" not in vo.lower():
+                    last_scene["voiceover"] = f"{vo} Yuk klik keranjang kuning sekarang!".strip()
             ost = str(last_scene.get("on_screen_text", ""))
             if "keranjang" not in ost.lower() and len(ost.split()) <= 5:
                 last_scene["on_screen_text"] = "Klik Keranjang Kuning"
 
-    vo_full = str(plan.get("voiceover_full", ""))
-    if "keranjang kuning" not in vo_full.lower():
-        plan["voiceover_full"] = f"{vo_full} Yuk langsung klik keranjang kuning sekarang!".strip()
+    if has_voiceover:
+        vo_full = str(plan.get("voiceover_full", ""))
+        if "keranjang kuning" not in vo_full.lower():
+            plan["voiceover_full"] = f"{vo_full} Yuk langsung klik keranjang kuning sekarang!".strip()
 
     return plan
 
@@ -229,6 +262,7 @@ def generate_caption_options(
         f"[\n"
         f"  {{\n"
         f"    \"angle\": \"Fokus Masalah / Solusi\",\n"
+        f"    \"caption_hook\": \"Kalimat pembuka caption (scroll-stopper) maks 12 kata\",\n"
         f"    \"caption\": \"Teks narasi deskripsi 2-3 kalimat\",\n"
         f"    \"hashtags\": [\"#racuntiktok\", \"#keranjangkuning\", \"#affiliate\"],\n"
         f"    \"cta\": \"Yuk langsung cek keranjang kuning sebelum kehabisan!\"\n"
@@ -257,6 +291,7 @@ def generate_caption_options(
     return [
         {
             "angle": "Standar Affiliate",
+            "caption_hook": f"Jangan skip kalau lagi cari {name}!",
             "caption": f"Rekomendasi terbaik buat kamu: {name}. Kualitas terjamin dan sudah banyak yang checkout!",
             "hashtags": ["#racuntiktok", "#keranjangkuning", "#affiliate"],
             "cta": "Klik keranjang kuning sekarang sebelum kehabisan promo!",
@@ -271,6 +306,7 @@ def generate_video_plan(
     duration: int = 24,
     client: anthropic.Anthropic | None = None,
     visual_context: str | None = None,
+    has_voiceover: bool = False,
 ) -> dict[str, Any]:
     if client is None:
         client = anthropic.Anthropic(
@@ -299,18 +335,40 @@ def generate_video_plan(
             f"{visual_context}\n\n"
         )
 
+    if has_voiceover:
+        audio_target = (
+            "- Mode Audio: VOICEOVER Bahasa Indonesia natural, mengalir, dan persuasif untuk TikTok affiliate.\n"
+            "- 'voiceover_full' wajib memuat naskah narasi lengkap dari awal sampai akhir.\n"
+            "- Setiap scene dan flow_prompt wajib memuat 'voiceover'.\n"
+        )
+    else:
+        audio_target = (
+            "- Mode Audio: TANPA VOICEOVER (Commercial Music & Sound Marketing Profesional).\n"
+            "- Musik latar menggunakan gaya marketing profesional yang modern, upbeat, dan catchy (commercial affiliate track).\n"
+            "- Level root plan: sertakan 'has_voiceover': false, 'audio_type': 'commercial_music', dan 'music_style': deskripsi gaya musik komersial profesional (misal: 'Upbeat modern commercial pop-house, luxury chill beats, 115 BPM, corporate clean aesthetic background music').\n"
+            "- 'voiceover_full' diset null. Di setiap scene: 'voiceover' diset null.\n"
+            "- Di setiap scene dan di dalam 'flow_prompt' setiap scene: sertakan field 'sound_effects' (deskripsi audio/SFX marketing profesional per scene, misal: 'Crisp perfume mist spray with punchy bass drop').\n"
+            "- Karena TANPA voiceover, teks overlay 'on_screen_text' menjadi fokus utama pesan marketing bagi penonton (maks 8 kata per scene, padat, informatif, dan scene terakhir wajib ajakan ke keranjang kuning).\n"
+        )
+
     initial_prompt = (
         f"DATA PRODUK:\n{json.dumps(product_facts, ensure_ascii=False, indent=2)}\n\n"
         f"DAFTAR FOTO PRODUK TERSEDIA:\n{json.dumps(image_files)}\n\n"
         f"{vision_section}"
         f"PARAMETER TARGET:\n"
-        f"- Bahasa Voiceover: Wajib Bahasa Indonesia natural, mengalir, dan persuasif untuk TikTok affiliate\n"
-        f"- Ending Video (Scene Terakhir): Wajib ajakan CTA 'klik keranjang kuning' (di voiceover, on_screen_text, dan cta)\n"
+        f"{audio_target}"
+        f"- Ending Video (Scene Terakhir): Wajib ajakan CTA 'klik keranjang kuning' (di on_screen_text dan cta)\n"
+        f"- Caption & Copywriting: Wajib sertakan 'caption_hook' (kalimat pembuka caption yang menarik), 'caption' persuasif, 'hashtags', dan 'cta' klik keranjang kuning\n"
         f"- Gaya narasi: {style}\n"
-        f"- Target total durasi: {duration} detik (3-7 scene, max 8 detik per scene)\n"
+        f"- Target total durasi: {duration} detik (durasi per scene max 8 detik, sesuaikan jumlah scene antara 2-7 scene agar pas dengan target {duration}s)\n"
         f"- Rasio: 9:16 (vertikal)\n"
         f"- Konsep: 100% Faceless (default & mutlak, dilarang menampilkan wajah/orang jelas)\n"
-        f"- Format flow_prompt: Objek JSON per scene untuk Google Flow/Veo\n\n"
+        f"- Format flow_prompt: Objek JSON per scene untuk Google Flow/Veo\n"
+        f"- ATURAN VISUAL ANCHOR & SETTING:\n"
+        f"  1. Scene 1 WAJIB 'Pure Product Hero Shot' (tanpa tangan, foto asli sebagai sumber, teks merek dan logo terbaca tajam).\n"
+        f"  2. Setting: Hindari interior mobil. Gunakan latar aesthetic minimalis seperti meja rias kayu/marmer (vanity dresser) dengan pencahayaan warm natural/golden hour.\n"
+        f"  3. Scene UGC / Tangan: Tangan memegang botol HANYA di bagian alas bawah (bottom-base grip) agar bodi dan teks merek tidak tertutup jari sama sekali.\n"
+        f"  4. GEOMETRI LABEL: Jaga posisi vertikal teks persis seperti foto asli (jika teks varian seperti 'SANTAL + NOIR' di atas dan brand seperti 'FYNE' di bawah, jangan dibalik). Pertahankan simbol persis seperti tanda plus '+'.\n\n"
         f"Hasilkan satu objek JSON VideoPlan lengkap sesuai instruksi sistem."
     )
 
@@ -328,7 +386,12 @@ def generate_video_plan(
             )
             resp_text = _extract_response_text(resp)
             raw_plan = _extract_json(resp_text)
-            plan = _normalize_plan(raw_plan, default_duration=duration, available_images=image_files)
+            plan = _normalize_plan(
+                raw_plan,
+                default_duration=duration,
+                available_images=image_files,
+                has_voiceover=has_voiceover,
+            )
 
             # Ensure product_id matches
             if product.get("id") is not None:
@@ -367,6 +430,7 @@ def generate_for_product(
     style: str = "santai",
     duration: int = 24,
     use_vision: bool = False,
+    has_voiceover: bool = False,
     db_path: Path | str | None = None,
     client: anthropic.Anthropic | None = None,
 ) -> int:
@@ -392,6 +456,7 @@ def generate_for_product(
         duration=duration,
         client=client,
         visual_context=visual_context,
+        has_voiceover=has_voiceover,
     )
 
     now = services._now_iso()

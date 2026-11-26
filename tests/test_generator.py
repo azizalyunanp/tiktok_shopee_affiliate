@@ -219,3 +219,30 @@ def test_generate_for_product_integration(test_db_path, sample_valid_plan, tmp_p
     assert v2 == 2
     prod_after = services.get_product(prod_id, db_path=test_db_path)
     assert len(prod_after["prompts"]) == 2
+
+
+def test_generate_video_plan_without_voiceover(sample_valid_plan):
+    # Set flow_prompt to dict format
+    for sc in sample_valid_plan["scenes"]:
+        sc["flow_prompt"] = {
+            "subject": sc["flow_prompt"],
+            "concept": "faceless",
+            "on_screen_text": sc["on_screen_text"],
+            "voiceover": sc["voiceover"],
+        }
+    resp_text = json.dumps(sample_valid_plan)
+    client = make_mock_client([resp_text])
+
+    prod = {"id": 1, "name": "Earphone TWS", "price": 100000, "sold": 3400, "description": "Baterai 24 jam"}
+    plan = generator.generate_video_plan(
+        prod, ["01.jpg"], style="santai", duration=24, client=client, has_voiceover=False
+    )
+    assert plan["has_voiceover"] is False
+    assert plan["audio_type"] == "commercial_music"
+    assert plan["voiceover_full"] is None
+    for sc in plan["scenes"]:
+        assert sc["voiceover"] is None
+        assert "sound_effects" in sc
+        assert sc["flow_prompt"]["voiceover"] is None
+    assert plan["caption_hook"] == sample_valid_plan["hook"]
+    assert "keranjang kuning" in plan["cta"].lower()

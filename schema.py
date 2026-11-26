@@ -66,6 +66,10 @@ def validate_plan(
     if not isinstance(plan, dict):
         return ["Payload video plan harus berupa objek dictionary JSON."]
 
+    has_vo = plan.get("has_voiceover")
+    if has_vo is None:
+        has_vo = bool(plan.get("voiceover_full"))
+
     required_keys = [
         "product_id",
         "video_title",
@@ -73,13 +77,14 @@ def validate_plan(
         "total_duration_sec",
         "hook",
         "scenes",
-        "voiceover_full",
         "caption",
         "hashtags",
         "cta",
         "disclosure",
         "claims_used",
     ]
+    if has_vo:
+        required_keys.append("voiceover_full")
 
     for key in required_keys:
         if key not in plan:
@@ -87,6 +92,9 @@ def validate_plan(
 
     if errors:
         return errors
+
+    if has_vo and not plan.get("voiceover_full"):
+        errors.append("voiceover_full tidak boleh kosong saat mode voiceover aktif.")
 
     # aspect ratio
     if plan.get("aspect_ratio") != "9:16":
@@ -104,8 +112,9 @@ def validate_plan(
 
     # scenes
     scenes = plan.get("scenes")
-    if not isinstance(scenes, list) or len(scenes) < 3 or len(scenes) > 7:
-        errors.append(f"scenes harus berupa list dengan 3 sampai 7 scene. Ditemukan: {len(scenes) if isinstance(scenes, list) else 0}.")
+    min_scenes = 2 if target_duration <= 12 else 3
+    if not isinstance(scenes, list) or len(scenes) < min_scenes or len(scenes) > 7:
+        errors.append(f"scenes harus berupa list dengan {min_scenes} sampai 7 scene. Ditemukan: {len(scenes) if isinstance(scenes, list) else 0}.")
         return errors
 
     total_duration = plan.get("total_duration_sec")
@@ -119,7 +128,7 @@ def validate_plan(
         )
 
     sum_scenes_duration = 0
-    all_voiceovers: list[str] = [str(plan.get("voiceover_full", ""))]
+    all_voiceovers: list[str] = [str(plan.get("voiceover_full") or "")]
 
     # Scene pertama wajib product_photo jika ada foto tersedia
     first_scene = scenes[0]
@@ -163,23 +172,26 @@ def validate_plan(
         if not flow_raw:
             errors.append(f"flow_prompt scene #{idx} tidak boleh kosong.")
         elif isinstance(flow_raw, dict):
-            if not flow_raw.get("voiceover"):
+            if has_vo and not flow_raw.get("voiceover"):
                 errors.append(f"flow_prompt scene #{idx} wajib memuat voiceover Bahasa Indonesia.")
             if not flow_raw.get("on_screen_text"):
                 errors.append(f"flow_prompt scene #{idx} wajib memuat on_screen_text Bahasa Indonesia.")
-        else:
-            if isinstance(flow_raw, dict):
-                if not any(flow_raw.values()):
-                    errors.append(f"flow_prompt scene #{idx} tidak boleh berupa objek kosong.")
-                text_to_check = " ".join(
-                    str(v)
-                    for k, v in flow_raw.items()
-                    if k not in ("negative_prompt", "faceless", "concept")
-                ).lower()
-            else:
-                text_to_check = str(flow_raw).lower()
-                text_to_check = re.sub(r"\bno\s+(?:human\s+)?faces?\b", "", text_to_check)
 
+            text_to_check = " ".join(
+                str(v)
+                for k, v in flow_raw.items()
+                if k not in ("negative_prompt", "faceless", "concept", "voiceover")
+            ).lower()
+            text_to_check = re.sub(r"\bno\s+(?:human\s+)?faces?\b", "", text_to_check)
+            for term in FACELESS_BANNED_TERMS:
+                if re.search(r"\b" + re.escape(term) + r"\b", text_to_check):
+                    errors.append(
+                        f"flow_prompt scene #{idx} melanggar aturan faceless (ditemukan '{term}'). Dilarang menampilkan wajah/orang jelas."
+                    )
+                    break
+        else:
+            text_to_check = str(flow_raw).lower()
+            text_to_check = re.sub(r"\bno\s+(?:human\s+)?faces?\b", "", text_to_check)
             for term in FACELESS_BANNED_TERMS:
                 if re.search(r"\b" + re.escape(term) + r"\b", text_to_check):
                     errors.append(
@@ -187,7 +199,7 @@ def validate_plan(
                     )
                     break
 
-        vo = str(scene.get("voiceover", ""))
+        vo = str(scene.get("voiceover") or "")
         all_voiceovers.append(vo)
 
     if sum_scenes_duration != total_duration:
@@ -210,7 +222,15 @@ def validate_plan(
                 errors.append(f"Elemen claims_used tidak valid: {c}. source_field harus salah satu dari {valid_sources}.")
 
     # Check banned deceptive phrases
-    text_to_check = (combined_text + " " + str(plan.get("caption", ""))).lower()
+    text_to_check = (
+        combined_text
+        + " "
+        + str(plan.get("caption_hook", ""))
+        + " "
+        + str(plan.get("caption", ""))
+        + " "
+        + str(plan.get("cta", ""))
+    ).lower()
     for phrase in BANNED_PHRASES:
         if phrase in text_to_check:
             errors.append(f"Ditemukan kata/klaim terlarang pada voiceover/caption: '{phrase}'.")

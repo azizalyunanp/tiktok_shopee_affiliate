@@ -1,23 +1,24 @@
 from __future__ import annotations
 
-import sqlite3
+import psycopg
 import pytest
-from db import init_db, get_connection, db_session, reset_interrupted_jobs
+from db import init_db, get_connection, reset_interrupted_jobs
 
 
 @pytest.fixture
 def test_db():
-    conn = get_connection(":memory:")
+    conn = get_connection()
     init_db(conn)
     yield conn
+    conn.rollback()
     conn.close()
 
 
 def test_schema_creation(test_db):
     tables = [
-        row["name"]
+        row["table_name"]
         for row in test_db.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
         ).fetchall()
     ]
     assert "products" in tables
@@ -25,35 +26,38 @@ def test_schema_creation(test_db):
     assert "video_prompts" in tables
     assert "checklist" in tables
     assert "jobs" in tables
+    assert "scheduled_posts" in tables
 
 
 def test_unique_shop_and_item_id(test_db):
     test_db.execute(
         """
         INSERT INTO products (source, shop_id, item_id, name, scraped_at)
-        VALUES ('shopee', '123', '456', 'Product A', datetime('now'))
+        VALUES ('shopee', '123', '456', 'Product A', now())
         """
     )
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        test_db.execute("SAVEPOINT dup")
         test_db.execute(
             """
             INSERT INTO products (source, shop_id, item_id, name, scraped_at)
-            VALUES ('shopee', '123', '456', 'Product B', datetime('now'))
+            VALUES ('shopee', '123', '456', 'Product B', now())
             """
         )
+    test_db.execute("ROLLBACK TO SAVEPOINT dup")
 
 
 def test_manual_products_no_conflict_on_null_shop_item(test_db):
     test_db.execute(
         """
         INSERT INTO products (source, shop_id, item_id, name, scraped_at)
-        VALUES ('manual', NULL, NULL, 'Manual 1', datetime('now'))
+        VALUES ('manual', NULL, NULL, 'Manual 1', now())
         """
     )
     test_db.execute(
         """
         INSERT INTO products (source, shop_id, item_id, name, scraped_at)
-        VALUES ('manual', NULL, NULL, 'Manual 2', datetime('now'))
+        VALUES ('manual', NULL, NULL, 'Manual 2', now())
         """
     )
     count = test_db.execute("SELECT count(*) as c FROM products WHERE source='manual'").fetchone()["c"]
@@ -64,7 +68,7 @@ def test_video_prompts_versioning_and_cascade_delete(test_db):
     cursor = test_db.execute(
         """
         INSERT INTO products (source, name, scraped_at)
-        VALUES ('manual', 'Test Product', datetime('now'))
+        VALUES ('manual', 'Test Product', now())
         """
     )
     prod_id = cursor.lastrowid
@@ -72,26 +76,28 @@ def test_video_prompts_versioning_and_cascade_delete(test_db):
     test_db.execute(
         """
         INSERT INTO video_prompts (product_id, version, plan_json, created_at)
-        VALUES (?, 1, '{"version": 1}', datetime('now'))
+        VALUES (?, 1, '{"version": 1}', now())
         """,
         (prod_id,),
     )
     test_db.execute(
         """
         INSERT INTO video_prompts (product_id, version, plan_json, created_at)
-        VALUES (?, 2, '{"version": 2}', datetime('now'))
+        VALUES (?, 2, '{"version": 2}', now())
         """,
         (prod_id,),
     )
 
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        test_db.execute("SAVEPOINT dup")
         test_db.execute(
             """
             INSERT INTO video_prompts (product_id, version, plan_json, created_at)
-            VALUES (?, 1, '{"duplicate": 1}', datetime('now'))
+            VALUES (?, 1, '{"duplicate": 1}', now())
             """,
             (prod_id,),
         )
+    test_db.execute("ROLLBACK TO SAVEPOINT dup")
 
     prompts = test_db.execute(
         "SELECT version FROM video_prompts WHERE product_id=? ORDER BY version",
@@ -109,10 +115,10 @@ def test_video_prompts_versioning_and_cascade_delete(test_db):
 
 def test_reset_interrupted_jobs(test_db):
     test_db.execute(
-        "INSERT INTO jobs (kind, status, created_at) VALUES ('scrape', 'running', datetime('now'))"
+        "INSERT INTO jobs (kind, status, created_at) VALUES ('scrape', 'running', now())"
     )
     test_db.execute(
-        "INSERT INTO jobs (kind, status, created_at) VALUES ('generate', 'queued', datetime('now'))"
+        "INSERT INTO jobs (kind, status, created_at) VALUES ('generate', 'queued', now())"
     )
     reset_count = reset_interrupted_jobs(test_db)
     assert reset_count == 1

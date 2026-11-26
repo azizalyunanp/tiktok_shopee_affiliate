@@ -2,7 +2,7 @@
 
 CLI dan Web UI lokal (Python) untuk mengelola produk marketplace (**Shopee & TikTok Shop**), memantau produk viral/trending, dan menggunakan AI (Claude API / 9router Gemini) untuk menghasilkan **JSON prompt video faceless vertikal 9:16 per scene** yang siap di-generate manual di Google Flow / Veo.
 
-Semua data produk, galeri gambar, riwayat versi prompt, checklist produksi video, dan job antrean tersimpan di database lokal SQLite (`data/app.db`).
+Semua data produk, galeri gambar, riwayat versi prompt, checklist produksi video, dan job antrean tersimpan di database PostgreSQL (set `DATABASE_URL` di `.env`).
 
 ---
 
@@ -43,6 +43,7 @@ Semua data produk, galeri gambar, riwayat versi prompt, checklist produksi video
 ## 📋 Persyaratan Sistem
 
 - Python 3.11+
+- PostgreSQL 14+ (lokal atau remote)
 - Playwright Chromium
 - Koneksi Internet (untuk scraping & API LLM)
 
@@ -66,7 +67,13 @@ Semua data produk, galeri gambar, riwayat versi prompt, checklist produksi video
    playwright install chromium
    ```
 
-4. **Konfigurasi Environment (`.env`)**:
+4. **Siapkan database PostgreSQL**:
+   ```bash
+   createdb bot_affiliate
+   createdb bot_affiliate_testing   # dipakai pytest
+   ```
+
+5. **Konfigurasi Environment (`.env`)**:
    Salin `.env.example` ke `.env`:
    ```bash
    cp .env.example .env
@@ -78,6 +85,8 @@ Semua data produk, galeri gambar, riwayat versi prompt, checklist produksi video
    # Jika menggunakan 9router (contoh: Google Gemini 2.5 Pro):
    ANTHROPIC_BASE_URL=https://your-9router-endpoint.com/v1
    CLAUDE_MODEL=gemini-2.5-pro
+
+   DATABASE_URL=postgresql://postgres@127.0.0.1:5432/bot_affiliate
 
    DATA_DIR=./data
    SCRAPE_DELAY_MIN=3
@@ -171,6 +180,8 @@ Semua pengujian unit dan integrasi dapat dijalankan secara offline tanpa memerlu
 ```bash
 pytest -q
 ```
+
+Tes memakai database `bot_affiliate_testing` (bisa diganti lewat `TEST_DATABASE_URL`), bukan database produksi. `tests/conftest.py` mengosongkan tabel di antara tes.
 *(52 unit & integration tests lulus)*
 
 ---

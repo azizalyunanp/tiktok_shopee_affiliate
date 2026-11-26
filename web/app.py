@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,16 @@ async def host_validation_middleware(request: Request, call_next: Any) -> Respon
     if host_header not in allowed_hosts:
         return Response(content="Akses ditolak: host tidak diizinkan.", status_code=400)
     return await call_next(request)
+
+
+@app.get("/health")
+def health_check() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.get("/v1/models")
+def v1_models() -> dict[str, Any]:
+    return {"object": "list", "data": []}
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -322,6 +333,7 @@ def trigger_generate_job(
     style: str = Form("santai"),
     duration: int = Form(24),
     use_vision: bool = Form(False),
+    has_voiceover: bool = Form(False),
 ) -> HTMLResponse:
     job_id = jobs.submit(
         kind="generate",
@@ -331,6 +343,7 @@ def trigger_generate_job(
             "style": style,
             "duration": duration,
             "use_vision": use_vision,
+            "has_voiceover": has_voiceover,
         },
     )
     job_record = jobs.get(job_id)
@@ -392,6 +405,9 @@ def view_prompt(request: Request, product_id: int, version: int) -> HTMLResponse
     if not prompt_rec:
         raise HTTPException(status_code=404, detail=f"Prompt versi {version} tidak ditemukan")
 
+    video_dir = (config.VIDEOS_DIR / str(product_id) / f"v{version}").resolve()
+    video_files = [f.name for f in sorted(video_dir.glob("*.mp4"))] if video_dir.exists() and video_dir.is_dir() else []
+
     return templates.TemplateResponse(
         request=request,
         name="prompt_view.html",
@@ -399,6 +415,8 @@ def view_prompt(request: Request, product_id: int, version: int) -> HTMLResponse
             "product": prod,
             "prompt_rec": prompt_rec,
             "plan": prompt_rec["plan"],
+            "has_video": len(video_files) > 0,
+            "video_files": video_files,
         },
     )
 
@@ -452,3 +470,222 @@ def serve_image(product_id: int, filename: str) -> FileResponse:
         raise HTTPException(status_code=404, detail="Gambar tidak ditemukan")
 
     return FileResponse(path=str(target_path))
+
+
+@app.get("/videos/{product_id}/{version}/{filename}")
+def serve_video(product_id: int, version: int, filename: str) -> FileResponse:
+    base_dir = config.VIDEOS_DIR.resolve()
+    target_path = (config.VIDEOS_DIR / str(product_id) / f"v{version}" / filename).resolve()
+
+    try:
+        if not target_path.is_relative_to(base_dir):
+            raise HTTPException(status_code=403, detail="Akses ditolak")
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Akses ditolak")
+
+    if not target_path.exists() or not target_path.is_file():
+        raise HTTPException(status_code=404, detail="Video tidak ditemukan")
+
+    return FileResponse(path=str(target_path), media_type="video/mp4")
+
+
+@app.get("/flow/status", response_class=HTMLResponse)
+def get_flow_status_badge(request: Request) -> HTMLResponse:
+    status = services.check_flow_status()
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/flow_status_badge.html",
+        context={"status": status},
+    )
+
+
+@app.post("/products/{product_id}/prompts/{version}/render-flow", response_class=HTMLResponse)
+def trigger_render_flow_job(
+    request: Request,
+    product_id: int,
+    version: int,
+    model: str = Form("omni-flash"),
+) -> HTMLResponse:
+    job_id = jobs.submit(
+        kind="render-flow",
+        fn=services.render_flow,
+        payload={"product_id": product_id, "version": version, "model": model},
+    )
+    job_record = jobs.get(job_id)
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/job_status.html",
+        context={"job": job_record},
+    )
+
+
+@app.post("/products/{product_id}/prompts/{version}/open-folder", response_class=HTMLResponse)
+def open_video_folder(product_id: int, version: int) -> HTMLResponse:
+    base_dir = config.VIDEOS_DIR.resolve()
+    target_dir = (config.VIDEOS_DIR / str(product_id) / f"v{version}").resolve()
+
+    try:
+        if not target_dir.is_relative_to(base_dir):
+            raise HTTPException(status_code=403, detail="Akses ditolak")
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Akses ditolak")
+
+    if not target_dir.exists():
+        target_dir.mkdir(parents=True, exist_ok=True)
+
+    ok = services.open_folder_in_os(target_dir)
+    if ok:
+        return HTMLResponse('<span style="color:#16a34a; font-size:0.8rem; font-weight:600;">✓ Folder dibuka di file manager</span>')
+    else:
+        return HTMLResponse(f'<span style="color:#6b7280; font-size:0.75rem;">Lokasi: <code>{target_dir}</code></span>')
+
+
+@app.post("/products/{product_id}/tiktok-info", response_class=HTMLResponse)
+def save_tiktok_info(
+    request: Request,
+    product_id: int,
+    tiktok_product_id: str = Form(""),
+    tiktok_link_title: str = Form(""),
+) -> HTMLResponse:
+    prod = services.get_product(product_id)
+    if not prod:
+        raise HTTPException(status_code=404, detail="Produk tidak ditemukan")
+
+    pid = tiktok_product_id.strip() or None
+    title = tiktok_link_title.strip() or None
+    if pid and not title:
+        title = prod["name"][:30]
+    services.update_product_tiktok_info(product_id, pid, title)
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/tiktok_info_form.html",
+        context={"product": services.get_product(product_id), "saved": True},
+    )
+
+
+@app.get("/schedules", response_class=HTMLResponse)
+def schedules_list(request: Request, status: str | None = None) -> HTMLResponse:
+    import tiktok_uploader
+
+    posts = services.list_scheduled_posts(status=status)
+    login_status = tiktok_uploader.check_tiktok_login_status()
+    return templates.TemplateResponse(
+        request=request,
+        name="schedules.html",
+        context={
+            "posts": posts,
+            "current_status": status,
+            "login_status": login_status,
+            "checked_at": datetime.now().strftime("%H:%M:%S"),
+        },
+    )
+
+
+@app.post("/schedules/{post_id}/execute", response_class=HTMLResponse)
+def execute_scheduled_post_endpoint(request: Request, post_id: int) -> HTMLResponse:
+    post = services.get_scheduled_post(post_id)
+    if not post:
+        raise HTTPException(status_code=404, detail="Jadwal tidak ditemukan")
+
+    job_id = jobs.submit(
+        kind="tiktok-post",
+        fn=services.execute_scheduled_post,
+        payload={"post_id": post_id},
+    )
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/schedule_row.html",
+        context={"post": services.get_scheduled_post(post_id), "job_id": job_id},
+    )
+
+
+@app.post("/schedules/{post_id}/cancel", response_class=HTMLResponse)
+def cancel_scheduled_post(request: Request, post_id: int) -> HTMLResponse:
+    post = services.get_scheduled_post(post_id)
+    if not post:
+        raise HTTPException(status_code=404, detail="Jadwal tidak ditemukan")
+    with db.db_session() as conn:
+        conn.execute(
+            "UPDATE scheduled_posts SET status = 'cancelled', result_message = 'Dibatalkan pengguna' WHERE id = ? AND status = 'pending'",
+            (post_id,),
+        )
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/schedule_row.html",
+        context={"post": services.get_scheduled_post(post_id)},
+    )
+
+
+@app.get("/schedules/{post_id}/row", response_class=HTMLResponse)
+def scheduled_post_row(request: Request, post_id: int, job_id: int | None = None) -> HTMLResponse:
+    post = services.get_scheduled_post(post_id)
+    if not post:
+        raise HTTPException(status_code=404, detail="Jadwal tidak ditemukan")
+    job_status = None
+    if job_id:
+        job_record = jobs.get(job_id)
+        if job_record:
+            job_status = job_record.get("status")
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/schedule_row.html",
+        context={"post": post, "job_id": job_id, "job_status": job_status},
+    )
+
+
+@app.post("/products/{product_id}/schedule", response_class=HTMLResponse)
+def create_schedule_batch_endpoint(
+    request: Request,
+    product_id: int,
+    slot_count: int = Form(3),
+    start_time: str = Form(""),
+    interval_hours: float = Form(4.0),
+    post_mode: str = Form("schedule"),
+) -> HTMLResponse:
+    try:
+        result = services.create_schedule_batch(
+            product_id=product_id,
+            slot_count=slot_count,
+            start_time=start_time.strip() or None,
+            interval_hours=interval_hours,
+            post_mode=post_mode,
+        )
+        return templates.TemplateResponse(
+            request=request,
+            name="partials/schedule_created.html",
+            context={"result": result},
+        )
+    except ValidationError as e:
+        return HTMLResponse(
+            f'<div class="alert-banner" style="color:#b91c1c; padding:10px; border-radius:6px; background:#fef2f2;">⚠️ {e}</div>'
+        )
+
+
+@app.post("/tiktok/login", response_class=HTMLResponse)
+def trigger_tiktok_login(request: Request) -> HTMLResponse:
+    job_id = jobs.submit(
+        kind="tiktok-login",
+        fn=services.tiktok_login,
+        payload={},
+    )
+    job_record = jobs.get(job_id)
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/job_status.html",
+        context={"job": job_record},
+    )
+
+
+@app.get("/schedules/login-status", response_class=HTMLResponse)
+def tiktok_login_status_fragment(request: Request) -> HTMLResponse:
+    import tiktok_uploader
+
+    status = tiktok_uploader.check_tiktok_login_status()
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/tiktok_login_status.html",
+        context={
+            "login_status": status,
+            "checked_at": datetime.now().strftime("%H:%M:%S"),
+        },
+    )

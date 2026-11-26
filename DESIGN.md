@@ -12,7 +12,7 @@ CLI (main.py)          Web UI (web/app.py, FastAPI + Jinja + HTMX)
  scraper.py  images.py  generator.py  jobs.py (job latar belakang)
                           |
                       schema.py (validasi VideoPlan)
- db.py          SQLite: products, images, video_prompts, checklist, jobs
+ db.py          PostgreSQL: products, images, video_prompts, checklist, jobs
  config.py      muat .env, konstanta
 ```
 
@@ -65,7 +65,6 @@ project/
 │   ├── test_url_parse.py
 │   └── test_web.py
 ├── data/               # dibuat saat runtime, di-.gitignore
-│   ├── app.db
 │   ├── images/
 │   ├── exports/
 │   └── logs/
@@ -78,7 +77,9 @@ project/
 └── README.md
 ```
 
-## 3. Skema database (SQLite)
+## 3. Skema database (PostgreSQL)
+
+Koneksi lewat `DATABASE_URL` (env). `db.py` membungkus psycopg dengan `Cursor`/`Connection` kecil sehingga SQL lama tetap valid: placeholder `?` diterjemahkan ke `%s`, dan `cursor.lastrowid` diisi lewat `RETURNING id`. `INSERT OR IGNORE` / `INSERT OR REPLACE` di era SQLite sudah ditulis ulang menjadi `ON CONFLICT ... DO NOTHING` / `DO UPDATE`.
 
 ```sql
 CREATE TABLE products (
@@ -96,6 +97,8 @@ CREATE TABLE products (
   description   TEXT,
   shop_name     TEXT,
   affiliate_url TEXT,                      -- diisi manual
+  tiktok_product_id TEXT,                  -- Product ID dari modal Showcase products
+  tiktok_link_title TEXT,                  -- judul link keranjang kuning (maks 30 char)
   status        TEXT NOT NULL DEFAULT 'new',   -- new|prompted|video_done|posted
   scraped_at    TEXT NOT NULL,             -- ISO 8601
   UNIQUE (shop_id, item_id)
@@ -144,13 +147,30 @@ CREATE TABLE jobs (
   created_at  TEXT NOT NULL,
   finished_at TEXT
 );
+
+CREATE TABLE scheduled_posts (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_id    INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  batch_id      TEXT NOT NULL,             -- batch_YYYYmmdd_HHMMSS_xxxx
+  slot_no       INTEGER NOT NULL,
+  scheduled_time TEXT NOT NULL,            -- 'YYYY-MM-DD HH:MM' waktu lokal
+  caption       TEXT NOT NULL,
+  video_path    TEXT NOT NULL,             -- final.mp4 atau variations/slot_N.mp4
+  tiktok_product_id TEXT,
+  tiktok_link_title TEXT,
+  post_mode     TEXT NOT NULL DEFAULT 'schedule',  -- schedule|post|draft
+  status        TEXT NOT NULL DEFAULT 'pending',   -- pending|posting|scheduled|posted|draft|failed|cancelled
+  result_message TEXT,
+  created_at    TEXT NOT NULL,
+  executed_at   TEXT
+);
 ```
 
 Catatan:
-- `PRAGMA foreign_keys = ON` pada setiap koneksi.
+- Foreign key selalu aktif (PostgreSQL default), tidak ada `PRAGMA`.
 - Saat server mulai, job berstatus `running` dari sesi sebelumnya ditandai `failed` dengan pesan "dihentikan saat server mati".
 - Status produk mengikuti checklist (lihat bagian 9B).
-- Untuk produk manual, `shop_id` dan `item_id` bernilai NULL; SQLite mengizinkan banyak NULL pada UNIQUE, jadi produk manual tidak bentrok.
+- Untuk produk manual, `shop_id` dan `item_id` bernilai NULL; PostgreSQL mengizinkan banyak NULL pada UNIQUE, jadi produk manual tidak bentrok.
 - `version` dihitung `MAX(version)+1` per produk di dalam satu transaksi.
 
 ## 4. Model data (`models.py`)
@@ -328,6 +348,35 @@ Stack: FastAPI, Jinja2 (autoescape aktif), HTMX (file lokal), CSS sederhana tanp
 | GET | `/products/{id}/prompts/{version}.json` | Unduh JSON |
 | POST | `/products/{id}/checklist/{step}` | Toggle centang; kembalikan fragmen checklist + badge status |
 | GET | `/images/{product_id}/{filename}` | Sajikan gambar dari `data/images/` (validasi path agar tidak keluar folder) |
+| GET | `/videos/{product_id}/{version}/{filename}` | Sajikan video dari `data/videos/` (validasi path) |
+| GET | `/schedules` | Antrean jadwal post TikTok Studio + status login |
+| POST | `/products/{id}/tiktok-info` | Simpan `tiktok_product_id` + `tiktok_link_title` |
+| POST | `/products/{id}/schedule` | Buat batch jadwal (slot, waktu mulai, interval, mode) |
+| POST | `/schedules/{id}/execute` | Jalankan upload satu jadwal lewat job background |
+| POST | `/schedules/{id}/cancel` | Batalkan jadwal berstatus `pending` |
+| GET | `/schedules/{id}/row` | Fragmen baris tabel (HTMX polling) |
+| POST | `/tiktok/login` | Buka jendela Chromium login TikTok (job); jendela tetap terbuka sampai pengguna menutupnya |
+| GET | `/schedules/login-status` | Fragmen badge status sesi + jam pengecekan |
+
+### TikTok Studio (jadwal post)
+
+`tiktok_uploader.py` mengotomatiskan `https://www.tiktok.com/tiktokstudio/upload` dengan sesi `.tiktok_session.json`:
+
+1. `input[type=file]` diisi `final.mp4`; tunggu editor Draft.js muncul.
+2. Caption diketik ke `div[contenteditable=true]` (baris baru = `Shift+Enter`).
+3. Label konten AI diaktifkan bila toggle tersedia (no-op jika tidak ada).
+4. Tautan produk: tombol `Tambah` → modal "Tambah tautan" (Jenis: Produk) → `Berikutnya` → tab "Produk etalase" → pilih baris `tiktok_product_id`. Jika etalase kosong, upload lanjut tanpa tautan dan `product_linked=false`.
+5. `Waktu posting`: radio `Jadwalkan` (klik label, input radio tersembunyi) → kalender `.scheduled-picker` (`.month-title` + `.day-span-container .day.valid`) → timepicker jam/menit.
+6. Submit: `Jadwal` / `Posting` / `Simpan draf` sesuai `post_mode`.
+
+`services.create_schedule_batch` memilih `final.mp4` per versi yang tersedia; slot berlebih memakai versi terakhir + variasi `ffmpeg` (`create_video_variation`, micro speed shift + metadata) di `variations/slot_N.mp4`. Caption per slot dari `generator.generate_caption_options`.
+
+### Sesi TikTok (`.tiktok_session.json`)
+
+- Bot memakai sesi Playwright sendiri, bukan cookie Chrome pengguna.
+- `launch_tiktok_login` membuka jendela dan **tidak menutupnya sendiri**; loop berjalan sampai pengguna menutup jendela (atau timeout 600s). Sesi disimpan setiap kali cookie berubah.
+- Simpan sesi atomik: tulis `<file>.tmp` lalu `os.replace`, supaya pembaca lain tidak melihat file setengah jadi. Bila file gagal dibaca, `_new_context` lanjut tanpa sesi lama.
+- `TIKTOK_HEADLESS=1` di `.env` menjalankan browser tanpa jendela (captcha tidak bisa diselesaikan manual).
 
 ### Perilaku UI
 
@@ -355,6 +404,7 @@ Stack: FastAPI, Jinja2 (autoescape aktif), HTMX (file lokal), CSS sederhana tanp
 ```
 ANTHROPIC_API_KEY=
 CLAUDE_MODEL=claude-sonnet-5-5
+DATABASE_URL=postgresql://postgres@127.0.0.1:5432/bot_affiliate
 DATA_DIR=./data
 SCRAPE_DELAY_MIN=3
 SCRAPE_DELAY_MAX=8
@@ -363,6 +413,8 @@ WEB_PORT=8000
 ```
 
 `config.py` memuat `.env` dengan `python-dotenv`, menyediakan nilai default, dan memberi error jelas bila `ANTHROPIC_API_KEY` kosong saat generate dipanggil (bukan saat impor).
+
+Tes memakai database `<nama>_testing` (default `bot_affiliate_testing`, bisa ditimpa `TEST_DATABASE_URL`). `tests/conftest.py` mengarahkan `config.DATABASE_URL` ke sana dan mengosongkan tabel sebelum tiap tes.
 
 ## 11. Logging dan error
 

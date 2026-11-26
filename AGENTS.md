@@ -4,12 +4,12 @@ Petunjuk untuk agen coding yang mengerjakan repo ini. Baca `PRD.md` (apa yang di
 
 ## Proyek
 
-CLI + web UI lokal (Python) yang mengambil data dan foto produk Shopee, lalu memakai Claude API untuk membuat JSON prompt video faceless per scene. Data disimpan di SQLite. Pembuatan video dilakukan manual oleh pengguna di Google Flow, jadi proyek ini **tidak** membuat video dan **tidak** memposting ke platform mana pun.
+CLI + web UI lokal (Python) yang mengambil data dan foto produk Shopee, lalu memakai Claude API untuk membuat JSON prompt video faceless per scene. Data disimpan di PostgreSQL. Pembuatan video dilakukan manual/diotomatiskan lewat Google Flow. Fitur **jadwal post TikTok Studio** (disetujui eksplisit pengguna) mengunggah `final.mp4` yang sudah ada ke TikTok Studio, menautkan produk Showcase lewat `tiktok_product_id`, dan mengatur jadwal tayang. Bot tidak membuat akun dan tidak melewati captcha.
 
 ## Stack
 
 - Python 3.11+
-- SQLite (modul `sqlite3` bawaan)
+- PostgreSQL (driver `psycopg[binary]`, koneksi via `DATABASE_URL`)
 - Playwright (Chromium) untuk scraping
 - `httpx` untuk unduh gambar
 - `anthropic` SDK untuk Claude API
@@ -29,6 +29,12 @@ python main.py add-manual --name "..." --price 100000 --sold 500 --rating 4.8 --
 python main.py generate <id> --style santai --duration 24
 python main.py export --all
 python main.py serve            # web UI di http://127.0.0.1:8000
+
+# TikTok Studio auto-post (butuh login + Product ID Showcase)
+python main.py tiktok-login
+python main.py set-tiktok <id> --product-id 1737767276926698984 --link-title "Judul Singkat"
+python main.py tiktok-schedule <id> --slots 3 --interval 4 --mode schedule
+python main.py tiktok-post <post_id>
 
 pytest -q
 ```
@@ -63,7 +69,7 @@ Ikuti milestone di `PRD.md` bagian 12. Selesaikan dan uji satu milestone sebelum
 
 1. **Jangan commit rahasia.** `ANTHROPIC_API_KEY` hanya dari `.env` atau variabel lingkungan. `.env` dan `data/` masuk `.gitignore`. Jangan mencetak key di log atau terminal.
 2. **Scraping sopan.** Tanpa login, hanya baca, jeda acak 3 sampai 8 detik antar produk, satu sesi browser. Jangan menambah kemampuan melewati captcha, rotasi IP, atau penyamaran anti-bot. Jika diblokir, berhenti dan arahkan ke `add-manual`.
-3. **Jangan tambah fitur posting atau otomasi akun** (TikTok, Threads, Shopee, Google Flow) tanpa persetujuan eksplisit pengguna.
+3. **Otomasi posting hanya TikTok Studio (disetujui pengguna).** Fitur upload/jadwal TikTok Studio boleh ada. Jangan menambah otomasi akun lain (Threads, Shopee, Google Flow posting) atau fitur apa pun yang melewati captcha, membuat akun, atau menyembunyikan bot tanpa persetujuan eksplisit baru.
 4. **Guardrail konten tidak boleh dilemahkan.** System prompt dan validator wajib tetap melarang testimoni palsu, pengalaman pribadi yang dikarang, klaim kesehatan, perbandingan merek, dan demo fungsi yang tidak ada di data produk. Output harus memuat `claims_used` dan `disclosure` (AI dan affiliate).
 5. Faceless: `flow_prompt` tidak boleh menampilkan wajah atau orang yang jelas terlihat.
 6. **Web UI hanya lokal.** Bind ke `127.0.0.1`, tolak header `Host` non-lokal, jangan pernah `0.0.0.0`. Validasi unggahan gambar (ekstensi, maksimal 10 MB) dan path route gambar (cegah path traversal). Jangan menampilkan API key di UI atau log.

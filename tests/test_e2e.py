@@ -147,7 +147,7 @@ def test_e2e_full_journey(live_server):
         assert page.locator("td:has-text('250,000')").is_visible()
 
         # 11. Buka Halaman Trending Live KaloData & Impor Produk
-        page.click("text=🔥 Produk Trending")
+        page.click("text=Produk Trending")
         page.wait_for_url(f"{live_server}/trending")
         assert page.locator("h2:has-text('Produk TikTok Sedang Booming')").is_visible()
         assert page.locator("text=⚡ KaloData Real-Time API").is_visible()
@@ -163,7 +163,7 @@ def test_e2e_full_journey(live_server):
         assert page.locator(".badge-new").first.is_visible()
 
         # 12. Uji Filter Region & Date Range di KaloData Live
-        page.click("text=🔥 Produk Trending")
+        page.click("text=Produk Trending")
         page.wait_for_url(f"{live_server}/trending")
         assert page.locator("select[name='region']").is_visible()
         assert page.locator("select[name='date_range']").is_visible()

@@ -420,7 +420,7 @@ def build_parser() -> argparse.ArgumentParser:
     # generate
     p_gen = subparsers.add_parser("generate", help="Generate prompt video dengan AI")
     p_gen.add_argument("id", type=int, nargs="?", help="ID produk")
-    p_gen.add_argument("--style", default="santai", help="Gaya narasi (santai|informatif|storytelling)")
+    p_gen.add_argument("--style", default="santai", help="Gaya narasi (santai|informatif|storytelling|hard_selling)")
     p_gen.add_argument("--duration", type=int, default=24, help="Target total durasi dalam detik")
     p_gen.add_argument("--vision", action="store_true", help="Analisis foto produk dengan Vision sebelum menyusun prompt")
     p_gen.add_argument(

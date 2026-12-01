@@ -213,3 +213,47 @@ def test_normalize_schedule_dt_rounds_to_5min_and_min_20m():
     # Future non-multiple of 5 -> rounded up to 5-min step
     res_fut = tiktok_uploader._normalize_schedule_dt(datetime(2026, 12, 1, 18, 17), now=now)
     assert res_fut == datetime(2026, 12, 1, 18, 20)
+
+
+def test_create_schedule_batch_defaults_link_title_to_keranjang_kuning(tmp_path, monkeypatch, test_db_path):
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+    vdir = config.VIDEOS_DIR / "1" / "v1"
+    vdir.mkdir(parents=True, exist_ok=True)
+    (vdir / "final.mp4").write_bytes(b"video")
+
+    monkeypatch.setattr(
+        tiktok_uploader,
+        "create_video_variation",
+        lambda inp, out, idx: __import__("shutil").copy2(inp, out) or out,
+    )
+    pid = services.add_manual_product({"name": "MOANA+Blouse+Bordir"}, [], db_path=test_db_path)
+    services.create_schedule_batch(
+        product_id=pid,
+        slot_count=1,
+        start_time="2030-01-01 10:00",
+        db_path=test_db_path,
+    )
+    posts = services.list_scheduled_posts(product_id=pid, db_path=test_db_path)
+    assert posts[0]["tiktok_link_title"] == "Klik keranjang kuning"
+
+
+def test_create_video_variation_adds_eq_filter(tmp_path, monkeypatch):
+    inp = tmp_path / "in.mp4"
+    out = tmp_path / "out.mp4"
+    inp.write_bytes(b"v")
+    monkeypatch.setattr(tiktok_uploader, "has_audio_stream", lambda p: False)
+
+    cmds = []
+
+    class FakeProc:
+        returncode = 0
+        stderr = ""
+
+    def fake_run(cmd, **kw):
+        cmds.append(cmd)
+        out.write_bytes(b"v2")
+        return FakeProc()
+
+    monkeypatch.setattr(tiktok_uploader.subprocess, "run", fake_run)
+    tiktok_uploader.create_video_variation(inp, out, slot_index=1)
+    assert any("eq=brightness=" in part for part in cmds[0])

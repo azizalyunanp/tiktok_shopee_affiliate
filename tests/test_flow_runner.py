@@ -383,3 +383,109 @@ def test_attach_voiceover_extends_video_when_audio_much_longer(tmp_path, monkeyp
     cmd_str = " ".join(captured_cmds[0])
     assert "tpad=stop_mode=clone:stop_duration=" in cmd_str
     assert "atempo=1.150" in cmd_str
+
+
+def test_render_video_plan_flow_resumes_existing_scenes(tmp_path, monkeypatch):
+    import subprocess
+    from pathlib import Path
+    import config
+    import services
+
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+
+    vdir = config.VIDEOS_DIR / "3" / "v1"
+    vdir.mkdir(parents=True)
+    (vdir / "scene_01.mp4").write_bytes(b"s1")
+    (vdir / "scene_02.mp4").write_bytes(b"s2")
+
+    dl_dir = tmp_path / "home" / "Downloads" / "bot_affiliate_p3_v1"
+    dl_dir.mkdir(parents=True)
+
+    monkeypatch.setattr(flow_runner, "check_flow_status", lambda: {"installed": True, "connected": True})
+    monkeypatch.setattr(
+        services,
+        "get_prompt",
+        lambda pid, version=None, db_path=None: {
+            "version": 1,
+            "plan": {
+                "has_voiceover": False,
+                "scenes": [
+                    {"scene_no": 1, "visual_type": "product_photo", "reference_image": "01.jpg", "on_screen_text": "T1"},
+                    {"scene_no": 2, "visual_type": "lifestyle", "on_screen_text": "T2"},
+                    {"scene_no": 3, "visual_type": "lifestyle", "on_screen_text": "T3"},
+                ],
+            },
+        },
+    )
+    monkeypatch.setattr(services, "toggle_checklist", lambda *a, **kw: None)
+
+    extracted = []
+
+    def fake_extract(vid, out_img):
+        extracted.append(vid.name)
+        out_img.parent.mkdir(parents=True, exist_ok=True)
+        out_img.write_bytes(b"jpg")
+        return out_img
+
+    monkeypatch.setattr(flow_runner, "extract_last_frame", fake_extract)
+
+    built_scenes = []
+
+    def fake_build_args(scene, product_id, folder_name, model="omni-flash", chained_image_path=None):
+        built_scenes.append((scene["scene_no"], chained_image_path.name if chained_image_path else None))
+        return ["flow-auto", "generate", "scene3"]
+
+    monkeypatch.setattr(flow_runner, "build_scene_args", fake_build_args)
+
+    def fake_subproc_run(cmd, **kw):
+        (dl_dir / "scene_3.mp4").write_bytes(b"s3")
+        return subprocess.CompletedProcess(cmd, 0, "00000000-0000-0000-0000-000000000003", "")
+
+    monkeypatch.setattr(flow_runner.subprocess, "run", fake_subproc_run)
+
+    merged_inputs = []
+
+    def fake_merge(paths, out, **kw):
+        merged_inputs.extend([p.name for p in paths])
+        out.write_bytes(b"final")
+        return out
+
+    monkeypatch.setattr(flow_runner, "merge_scene_videos", fake_merge)
+
+    res = flow_runner.render_video_plan_flow(product_id=3, version=1)
+    assert res["status"] == "completed"
+    assert built_scenes == [(3, "last_frame_s2.jpg")]
+    assert extracted == ["scene_01.mp4", "scene_02.mp4", "scene_03.mp4"]
+    assert merged_inputs == ["scene_01.mp4", "scene_02.mp4", "scene_03.mp4"]
+
+
+def test_merge_scene_videos_uses_reencode_concat_filter_for_multi_clips(tmp_path, monkeypatch):
+    import subprocess
+
+    s1 = tmp_path / "s1.mp4"
+    s2 = tmp_path / "s2.mp4"
+    out = tmp_path / "final.mp4"
+    s1.write_bytes(b"v1")
+    s2.write_bytes(b"v2")
+
+    monkeypatch.setattr(flow_runner.config, "FLOW_BURN_TEXT", False)
+    monkeypatch.setattr(flow_runner, "_has_audio_stream", lambda p: True)
+
+    cmds = []
+
+    def fake_run(cmd, **kw):
+        cmds.append(cmd)
+        out.write_bytes(b"merged_reencoded")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(flow_runner.subprocess, "run", fake_run)
+    flow_runner.merge_scene_videos([s1, s2], out)
+
+    assert len(cmds) == 1
+    cmd_str = " ".join(cmds[0])
+    assert "concat=n=2:v=1:a=1" in cmd_str
+    assert "fps=30" in cmd_str
+    assert "setsar=1" in cmd_str
+    assert "aresample=async=1" in cmd_str
+    assert out.read_bytes() == b"merged_reencoded"

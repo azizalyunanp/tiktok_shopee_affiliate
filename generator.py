@@ -374,12 +374,37 @@ def generate_video_plan(
             "- Karena TANPA voiceover, teks overlay 'on_screen_text' menjadi fokus utama pesan marketing bagi penonton (maks 8 kata per scene, padat, informatif, dan scene terakhir wajib ajakan ke keranjang kuning).\n"
         )
 
+    hard_selling_instruction = ""
+    if style == "hard_selling":
+        has_discount = (
+            product.get("price") is not None
+            and product.get("price_before") is not None
+            and int(product["price_before"]) > int(product["price"])
+        )
+        price_rule = (
+            f"WAJIB tonjolkan perbandingan harga normal/coret Rp {int(product['price_before']):,} vs harga promo Rp {int(product['price']):,} di Scene 1 & on_screen_text agar penonton merasa untung."
+            if has_discount
+            else (
+                f"Tonjolkan harga Rp {int(product['price']):,} dan nilai/kegunaan nyatanya (JANGAN mengarang harga coret karena tidak ada di data)."
+                if product.get("price") is not None
+                else "Fokus pada manfaat langsung & ajakan beli cepat (JANGAN mengarang nominal harga)."
+            )
+        )
+        hard_selling_instruction = (
+            "- KHUSUS GAYA HARD SELLING (JURUS EMAK-EMAK / DIRECT RESPONSE):\n"
+            "  * Detik pertama (Scene 1 'hook') WAJIB langsung sebut ini barang apa, alasan kenapa harus beli sekarang, dan info harga/promo (jangan muter-muter/drama), TANPA ajakan CTA 'klik keranjang kuning' di Scene 1.\n"
+            f"  * {price_rule}\n"
+            "  * Scene 2-3 ('masalah' & 'solusi') langsung tunjukkan fungsi nyata/kebutuhan harian to the point.\n"
+            "  * CTA 'klik keranjang kuning' HANYA ditaruh di Scene terakhir ('cta') bersama pengingat promo.\n"
+        )
+
     initial_prompt = (
         f"DATA PRODUK:\n{json.dumps(product_facts, ensure_ascii=False, indent=2)}\n\n"
         f"DAFTAR FOTO PRODUK TERSEDIA:\n{json.dumps(image_files)}\n\n"
         f"{vision_section}"
         f"PARAMETER TARGET:\n"
         f"{audio_target}"
+        f"{hard_selling_instruction}"
         f"- Ending Video (Scene Terakhir): Wajib ajakan CTA 'klik keranjang kuning' (di on_screen_text dan cta)\n"
         f"- Struktur Alur Cerita (WAJIB berurutan): Hook Storytelling -> Masalah -> Solusi -> CTA (Scene 1 wajib dibuka dengan Hook Storytelling yang memancing rasa penasaran/situasi relatable tanpa testimoni pribadi palsu; setiap scene wajib menyertakan 'story_stage': 'hook' | 'masalah' | 'solusi' | 'cta' secara berurutan; gunakan minimal 4 scene)\n"
         f"- Caption & Copywriting: Wajib sertakan 'caption_hook' (kalimat pembuka caption yang menarik), 'caption' persuasif, 'hashtags', dan 'cta' klik keranjang kuning\n"
@@ -537,12 +562,16 @@ def _resolve_slot_collision(
     occupied: list[Any],
     min_gap_minutes: int,
     floor_dt: Any,
+    same_product_occupied: list[Any] | None = None,
+    same_product_gap_minutes: int = 240,
 ) -> Any:
     from datetime import timedelta
 
     dt = candidate_dt if candidate_dt >= floor_dt else floor_dt
     gap = timedelta(minutes=max(15, min_gap_minutes))
-    while any(abs(dt - occ) < gap for occ in occupied):
+    same_gap = timedelta(minutes=max(min_gap_minutes, same_product_gap_minutes))
+    same_occ = same_product_occupied or []
+    while any(abs(dt - occ) < gap for occ in occupied) or any(abs(dt - s_occ) < same_gap for s_occ in same_occ):
         dt += timedelta(minutes=30)
     # Bulatkan ke kelipatan 5 menit agar rapi
     if dt.minute % 5 != 0:
@@ -571,12 +600,14 @@ def _fallback_schedule_slots(
 
     for p_idx, prod in enumerate(products):
         slots: list[str] = []
+        same_occ: list[Any] = []
         for s_idx in range(slots_per_product):
             hour, minute = prime_hours[(p_idx + s_idx) % len(prime_hours)]
             day_offset = (p_idx * slots_per_product + s_idx) // len(prime_hours)
             cand = base_day.replace(hour=hour, minute=minute, second=0, microsecond=0) + timedelta(days=day_offset)
-            resolved = _resolve_slot_collision(cand, occ, min_gap_minutes, floor_dt)
+            resolved = _resolve_slot_collision(cand, occ, min_gap_minutes, floor_dt, same_product_occupied=same_occ)
             occ.append(resolved)
+            same_occ.append(resolved)
             slots.append(resolved.strftime("%Y-%m-%d %H:%M"))
 
         recs.append({
@@ -625,7 +656,7 @@ def recommend_schedule_slots(
         "Kamu adalah ahli strategi TikTok Shop Affiliate Indonesia (zona waktu WIB).\n"
         f"Tanggal mulai jadwal: {start_date}. Waktu saat ini: {now.strftime('%Y-%m-%d %H:%M')}.\n"
         f"Jumlah slot per produk: {slots_per_product}.\n"
-        f"Jeda minimal antar-post (lintas semua produk): {min_gap_minutes} menit.\n"
+        f"Jeda minimal antar-post (lintas semua produk): {min_gap_minutes} menit. Jeda minimal antar-slot untuk PRODUK YANG SAMA: 240 menit (4 jam) agar tidak dianggap spam/duplikat.\n"
         f"Slot yang sudah terpakai (JANGAN dipakai lagi): {json.dumps(existing_times or [])}\n\n"
         f"DAFTAR PRODUK:\n{json.dumps(product_briefs, ensure_ascii=False)}\n\n"
         "Tugas: Tentukan jam tayang paling potensial untuk setiap produk berdasarkan target pembelinya "
@@ -664,12 +695,14 @@ def recommend_schedule_slots(
             rec = by_pid.get(pid, {})
             raw_slots = rec.get("slots") if isinstance(rec.get("slots"), list) else []
             resolved_slots: list[str] = []
+            same_occ: list[Any] = []
             for s_idx in range(slots_per_product):
                 cand = _parse_dt_flexible(str(raw_slots[s_idx])) if s_idx < len(raw_slots) else None
                 if cand is None:
                     cand = floor_dt + timedelta(hours=(len(occ) + 1))
-                res_dt = _resolve_slot_collision(cand, occ, min_gap_minutes, floor_dt)
+                res_dt = _resolve_slot_collision(cand, occ, min_gap_minutes, floor_dt, same_product_occupied=same_occ)
                 occ.append(res_dt)
+                same_occ.append(res_dt)
                 resolved_slots.append(res_dt.strftime("%Y-%m-%d %H:%M"))
 
             final_recs.append({

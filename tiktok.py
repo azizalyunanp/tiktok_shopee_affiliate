@@ -648,9 +648,9 @@ def scrape_tiktok_product(url: str, headless: bool = True) -> ProductData:
                 url,
                 headers={
                     "User-Agent": (
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                        "Mozilla/5.0 (X11; Linux x86_64) "
                         "AppleWebKit/537.36 (KHTML, like Gecko) "
-                        "Chrome/124.0.0.0 Safari/537.36"
+                        "Chrome/131.0.0.0 Safari/537.36"
                     )
                 },
             )
@@ -667,7 +667,7 @@ def scrape_tiktok_product(url: str, headless: bool = True) -> ProductData:
                     try:
                         og_info = json.loads(qs["og_info"][0])
                         if og_info.get("title") and not name:
-                            name = og_info["title"]
+                            name = urllib.parse.unquote_plus(og_info["title"])
                         if og_info.get("image"):
                             raw_img = og_info["image"].replace(r"\/", "/")
                             if raw_img not in image_urls:
@@ -697,6 +697,30 @@ def scrape_tiktok_product(url: str, headless: bool = True) -> ProductData:
                 m_shop = re.search(r'Sold by\s+([^<\\\"\n\']+)', raw_html)
                 if m_shop:
                     shop_name = m_shop.group(1).strip()
+
+                # Ekstrak harga promo, harga coret, terjual, dan rating dari payload JSON halaman
+                m_sale = re.search(r'"sale_price_decimal"\s*:\s*"(\d+)"', raw_html)
+                if m_sale:
+                    price = int(m_sale.group(1))
+                else:
+                    m_rp = re.findall(r'Rp\s?([\d\.]+)', raw_html)
+                    nums = [int(x.replace(".", "")) for x in m_rp if x.replace(".", "").isdigit()]
+                    if nums:
+                        price = min(nums)
+
+                m_orig = re.search(r'"origin_price_decimal"\s*:\s*"(\d+)"', raw_html)
+                if m_orig:
+                    orig_val = int(m_orig.group(1))
+                    if price is None or orig_val > price:
+                        price_before = orig_val
+
+                m_sold = re.search(r'"sold_count"\s*:\s*"?(\d+)"?', raw_html)
+                if m_sold:
+                    sold = int(m_sold.group(1))
+
+                m_rat = re.search(r'"rating_value"\s*:\s*([\d.]+)', raw_html)
+                if m_rat:
+                    rating = float(m_rat.group(1))
     except ScrapeError:
         raise
     except Exception as e:

@@ -306,3 +306,57 @@ def test_check_ai_model_health_ok_and_error():
     st_err = generator.check_ai_model_health(client=bad_client)
     assert st_err["ok"] is False
     assert "timed out" in st_err["error"]
+
+
+def test_recommend_schedule_enforces_4h_same_product_gap():
+    from datetime import datetime
+
+    prods = [{"id": 1, "name": "Blouse"}]
+    res = generator._fallback_schedule_slots(
+        products=prods,
+        start_date="2030-01-01",
+        slots_per_product=2,
+        min_gap_minutes=60,
+        occupied=[],
+        floor_dt=datetime(2030, 1, 1, 6, 0),
+    )
+    s1, s2 = res["recommendations"][0]["slots"]
+    dt1 = datetime.strptime(s1, "%Y-%m-%d %H:%M")
+    dt2 = datetime.strptime(s2, "%Y-%m-%d %H:%M")
+    assert (dt2 - dt1).total_seconds() >= 240 * 60
+
+
+def test_hard_selling_prompt_includes_price_comparison_when_available(sample_valid_plan):
+    client = make_mock_client([json.dumps(sample_valid_plan)])
+    prod = {
+        "id": 1,
+        "name": "MOANA Blouse Bordir",
+        "price": 77805,
+        "price_before": 180000,
+        "sold": 5282,
+        "description": "Blouse rayon twill adem.",
+    }
+
+    generator.generate_video_plan(prod, ["01.jpg"], style="hard_selling", duration=24, client=client)
+    sent_prompt = client.messages.create.call_args.kwargs["messages"][0]["content"]
+    assert "HARD SELLING" in sent_prompt
+    assert "TANPA ajakan CTA" in sent_prompt
+    assert "Rp 180,000" in sent_prompt
+    assert "Rp 77,805" in sent_prompt
+
+
+def test_hard_selling_prompt_forbids_fake_strikethrough_when_price_before_missing(sample_valid_plan):
+    client = make_mock_client([json.dumps(sample_valid_plan)])
+    prod = {
+        "id": 1,
+        "name": "MOANA Blouse Bordir",
+        "price": 77805,
+        "price_before": None,
+        "sold": 5282,
+        "description": "Blouse rayon twill adem.",
+    }
+
+    generator.generate_video_plan(prod, ["01.jpg"], style="hard_selling", duration=24, client=client)
+    sent_prompt = client.messages.create.call_args.kwargs["messages"][0]["content"]
+    assert "HARD SELLING" in sent_prompt
+    assert "JANGAN mengarang harga coret" in sent_prompt

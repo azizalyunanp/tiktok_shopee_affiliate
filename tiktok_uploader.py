@@ -55,9 +55,16 @@ def create_video_variation(input_path: Path | str, output_path: Path | str, slot
 
     speed_factors = [1.0, 1.01, 0.99, 1.015, 0.985]
     factor = speed_factors[slot_index % len(speed_factors)]
+    eq_shifts = [
+        "eq=brightness=0.01:contrast=1.01:saturation=1.02",
+        "eq=brightness=-0.01:contrast=1.02:saturation=0.99",
+        "eq=brightness=0.015:contrast=0.99:saturation=1.03",
+        "eq=brightness=-0.005:contrast=1.01:saturation=1.01",
+    ]
+    eq_filter = eq_shifts[slot_index % len(eq_shifts)]
     has_audio = has_audio_stream(inp)
 
-    cmd = ["ffmpeg", "-y", "-i", str(inp), "-vf", f"setpts={1.0 / factor:.4f}*PTS"]
+    cmd = ["ffmpeg", "-y", "-i", str(inp), "-vf", f"setpts={1.0 / factor:.4f}*PTS,{eq_filter}"]
     if has_audio:
         cmd.extend(["-filter:a", f"atempo={factor:.4f}"])
     cmd.extend([
@@ -552,8 +559,10 @@ def _enable_ai_disclosure(page: Page) -> bool:
     Beberapa akun/region tidak punya toggle ini -> no-op.
     """
     try:
-        page.locator('button:has-text("Tampilkan lebih banyak")').first.click(timeout=3000)
-        page.wait_for_timeout(1200)
+        more_btn = page.locator('button:has-text("Tampilkan lebih banyak"), button:has-text("Show more")').first
+        if more_btn.count() and more_btn.is_visible():
+            more_btn.click(timeout=3000)
+            page.wait_for_timeout(1200)
     except Exception:
         pass
 

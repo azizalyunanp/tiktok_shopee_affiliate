@@ -484,6 +484,27 @@ def synthesize_voiceover_elevenlabs(
     return output_path
 
 
+def _has_audio_stream(path: Path) -> bool:
+    """Cek apakah file media memiliki audio stream via ffprobe."""
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-select_streams",
+        "a",
+        "-show_entries",
+        "stream=codec_type",
+        "-of",
+        "csv=p=0",
+        str(path),
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        return proc.returncode == 0 and bool(proc.stdout.strip())
+    except Exception:
+        return False
+
+
 def _get_media_duration(path: Path) -> float:
     """Ambil durasi file video/audio dalam detik menggunakan ffprobe."""
     cmd = [
@@ -615,40 +636,73 @@ def merge_scene_videos(
             shutil.copy2(clips_to_merge[0], output_path)
             return output_path
 
-        # Coba gunakan flow-auto merge
+        # Gabungkan dengan ffmpeg concat filter + re-encode (fps/sar/audio seragam) agar tidak glitch/patah-patah
+        has_audio_flags = [_has_audio_stream(vp) for vp in clips_to_merge]
+        any_audio = any(has_audio_flags)
+
+        filter_parts: list[str] = []
+        concat_inputs: list[str] = []
+        ffmpeg_inputs: list[str] = []
+        for idx, vp in enumerate(clips_to_merge):
+            ffmpeg_inputs.extend(["-i", str(vp)])
+            filter_parts.append(
+                f"[{idx}:v]fps=30,scale=720:1280:force_original_aspect_ratio=decrease,"
+                f"pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v{idx}]"
+            )
+            if any_audio:
+                if has_audio_flags[idx]:
+                    filter_parts.append(
+                        f"[{idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,aresample=async=1[a{idx}]"
+                    )
+                else:
+                    dur = max(0.5, _get_media_duration(vp) or 5.0)
+                    filter_parts.append(
+                        f"anullsrc=channel_layout=stereo:sample_rate=44100:d={dur:.3f}[a{idx}]"
+                    )
+                concat_inputs.append(f"[v{idx}][a{idx}]")
+            else:
+                concat_inputs.append(f"[v{idx}]")
+
+        n = len(clips_to_merge)
+        concat_a = 1 if any_audio else 0
+        filter_parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a={concat_a}[vout]{'[aout]' if any_audio else ''}")
+        filter_complex = ";".join(filter_parts)
+
+        ffmpeg_cmd = [
+            "ffmpeg",
+            "-y",
+            *ffmpeg_inputs,
+            "-filter_complex",
+            filter_complex,
+            "-map",
+            "[vout]",
+            *(["-map", "[aout]", "-c:a", "aac", "-b:a", "128k"] if any_audio else []),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-crf",
+            "20",
+            "-movflags",
+            "+faststart",
+            str(output_path),
+        ]
+        try:
+            proc = subprocess.run(ffmpeg_cmd, capture_output=True, text=True, timeout=240)
+            if proc.returncode == 0 and output_path.exists() and output_path.stat().st_size > 0:
+                return output_path
+            logger.warning("ffmpeg concat filter gagal: %s", proc.stderr.strip()[:300])
+        except Exception as e:
+            logger.warning("ffmpeg concat filter error: %s", e)
+
+        # Fallback: flow-auto merge
         cmd = ["flow-auto", "merge", "-o", str(output_path)] + [str(p) for p in clips_to_merge]
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
             if proc.returncode == 0 and output_path.exists() and output_path.stat().st_size > 0:
                 return output_path
         except Exception as e:
-            logger.warning("flow-auto merge gagal, mencoba ffmpeg langsung: %s", e)
-
-        # Fallback ke ffmpeg concat filter
-        concat_list = output_path.parent / "concat_list.txt"
-        try:
-            with open(concat_list, "w", encoding="utf-8") as f:
-                for vp in clips_to_merge:
-                    f.write(f"file '{vp.resolve()}'\n")
-
-            ffmpeg_cmd = [
-                "ffmpeg",
-                "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
-                "-i",
-                str(concat_list),
-                "-c",
-                "copy",
-                str(output_path),
-            ]
-            proc = subprocess.run(ffmpeg_cmd, capture_output=True, text=True, timeout=120)
-            if proc.returncode == 0 and output_path.exists() and output_path.stat().st_size > 0:
-                return output_path
-        finally:
-            concat_list.unlink(missing_ok=True)
+            logger.warning("flow-auto merge gagal: %s", e)
 
         raise GenerationError("Gagal menggabungkan file video klip scene.")
     finally:
@@ -698,6 +752,22 @@ def render_video_plan_flow(
 
     for idx, sc in enumerate(scenes, start=1):
         scene_no = sc.get("scene_no", idx)
+        dest_video = target_dir / f"scene_{scene_no:02d}.mp4"
+        next_frame_path = frames_dir / f"last_frame_s{scene_no}.jpg"
+
+        if dest_video.exists() and dest_video.stat().st_size > 0:
+            msg = f"Scene #{scene_no} sudah ada ({dest_video.name}), skip render (resume)..."
+            logger.info(msg)
+            if progress_cb:
+                progress_cb(msg)
+            completed_scene_paths.append(dest_video)
+            try:
+                prev_last_frame = extract_last_frame(dest_video, next_frame_path)
+            except Exception as e:
+                logger.warning("Gagal ekstrak last frame Scene #%s saat resume: %s", scene_no, e)
+                prev_last_frame = None
+            continue
+
         sc_ref = sc.get("reference_image")
         use_explicit_ref = (
             idx > 1

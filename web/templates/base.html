@@ -3,26 +3,47 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{% block title %}Bot Affiliate Video Prompt{% endblock %}</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <title>{% block title %}Bot Affiliate Studio{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css?v=3">
   <script src="/static/htmx.min.js"></script>
   <script src="/static/copy.js" defer></script>
 </head>
 <body>
-  <header class="navbar">
-    <a href="/" class="logo">⚡ Bot Affiliate</a>
-    <nav class="nav-links">
-      <a href="/">Daftar Produk</a>
-      <a href="/trending">🔥 Produk Trending</a>
-      <a href="/schedules">📅 Jadwal Post</a>
-      <a href="/jobs">⚙️ Jobs</a>
-      <a href="/ai-health">🤖 Cek AI</a>
-      <a href="/products/new" class="btn btn-sm">+ Tambah Produk</a>
-    </nav>
-  </header>
+  {% set cur_path = request.url.path if request is defined else '/' %}
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a href="/" class="brand">
+        <span class="brand-dot"></span>
+        <span>Affiliate Studio</span>
+      </a>
+      <nav class="sidebar-nav">
+        <a href="/" class="nav-item {% if cur_path == '/' or (cur_path.startswith('/products/') and cur_path != '/products/new') %}active{% endif %}">
+          Daftar Produk
+        </a>
+        <a href="/products/new" class="nav-item {% if cur_path == '/products/new' %}active{% endif %}">
+          + Tambah Produk
+        </a>
+        <a href="/trending" class="nav-item {% if cur_path.startswith('/trending') %}active{% endif %}">
+          Produk Trending
+        </a>
+        <a href="/schedules" class="nav-item {% if cur_path.startswith('/schedules') %}active{% endif %}">
+          Jadwal Post
+        </a>
+        <div class="nav-sep"></div>
+        <a href="/jobs" class="nav-item {% if cur_path.startswith('/jobs') %}active{% endif %}">
+          Background Jobs
+        </a>
+        <a href="/ai-health" class="nav-item {% if cur_path.startswith('/ai-health') %}active{% endif %}">
+          Cek AI
+        </a>
+      </nav>
+    </aside>
 
-  <main class="container">
-    {% block content %}{% endblock %}
-  </main>
+    <main class="main-content">
+      <div class="container">
+        {% block content %}{% endblock %}
+      </div>
+    </main>
+  </div>
 </body>
 </html>

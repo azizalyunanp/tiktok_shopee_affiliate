@@ -449,7 +449,7 @@ def create_schedule_batch(
         cap_hook = (plan.get("caption_hook") or plan.get("hook") or "").strip()
         captions = [{"caption_hook": cap_hook, "caption": base_caption, "hashtags": hashtags, "cta": plan.get("cta") or "Cek keranjang kuning sekarang!"}]
 
-    default_title = (prod.get("tiktok_link_title") or prod["name"])[:30]
+    default_title = (prod.get("tiktok_link_title") or "Klik keranjang kuning").strip()[:30] or "Klik keranjang kuning"
     batch_id = f"batch_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:4]}"
 
     # Hitung waktu slot
@@ -496,12 +496,12 @@ def create_schedule_batch(
     created_rows: list[dict[str, Any]] = []
     with db_session(db_path) as conn:
         for i, slot in enumerate(slots_info):
-            # Pilih video: gunakan versi berbeda jika ada, kalau tidak pakai versi terakhir + variasi
+            # Pilih video: gunakan versi berbeda jika ada, kalau slot > jumlah versi lakukan rotasi + variasi
             if i < len(available):
                 video_ver, src_video = available[i]
                 target_video = src_video
             else:
-                video_ver, src_video = available[-1]
+                video_ver, src_video = available[i % len(available)]
                 var_dir = config.VIDEOS_DIR / str(product_id) / f"v{video_ver}" / "variations"
                 target_video = var_dir / f"slot_{slot['slot_no']}.mp4"
                 if not target_video.exists():
@@ -616,7 +616,7 @@ def execute_scheduled_post(post_id: int, db_path: Path | str | None = None) -> d
             video_path=post["video_path"],
             caption=post["caption"],
             tiktok_product_id=post.get("tiktok_product_id"),
-            tiktok_link_title=post.get("tiktok_link_title"),
+            tiktok_link_title=(post.get("tiktok_link_title") or "").strip() or "Klik keranjang kuning",
             product_name=post.get("product_name"),
             post_mode=post.get("post_mode", "schedule"),
             scheduled_time=post.get("scheduled_time"),

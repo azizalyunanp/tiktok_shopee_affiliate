@@ -44,9 +44,9 @@
               <div class="thumbnail-sm" style="display:flex;align-items:center;justify-content:center;font-size:0.7rem;color:#999;">No img</div>
             {% endif %}
           </td>
-          <td>
-            <a href="/products/{{ p.id }}" style="font-weight:600; text-decoration:none; color:var(--primary);">
-              {{ p.name }}
+          <td style="max-width:280px;">
+            <a href="/products/{{ p.id }}" title="{{ p.name }}" style="display:block; max-width:270px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:600; text-decoration:none; color:var(--primary);">
+              {{ p.name | replace('+', ' ') }}
             </a>
             {% if p.shop_name %}
               <div style="font-size:0.75rem; color:var(--text-muted);">{{ p.shop_name }}</div>

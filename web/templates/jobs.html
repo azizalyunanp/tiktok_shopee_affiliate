@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+
+{% block title %}Daftar Job Background{% endblock %}
+
+{% block content %}
+<div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+  <div>
+    <h2>⚙️ Daftar Job Background ({{ jobs_list|length }})</h2>
+    <p style="font-size:0.875rem; color:var(--text-muted);">
+      Pantau job scrape, generate prompt, render Flow, dan upload TikTok yang sedang berjalan atau antre. Hentikan/hapus job yang macet.
+    </p>
+  </div>
+  <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+    {% if active_count > 0 %}
+      <form method="post" action="/jobs/stop-all" onsubmit="return confirm('Hentikan semua job yang sedang antre/berjalan?');" style="display:inline;">
+        <button type="submit" class="btn btn-sm" style="background:#d97706; border-color:#d97706; color:#fff;">
+          ⏹ Stop Semua Aktif ({{ active_count }})
+        </button>
+      </form>
+    {% endif %}
+    <form method="get" action="/jobs" style="display:flex; gap:8px; align-items:center;">
+      <select name="status" class="form-control" style="width:auto; font-size:0.8rem;" onchange="this.form.submit()">
+        <option value="">Semua Status</option>
+        {% for s in ['running', 'queued', 'done', 'failed', 'stopped'] %}
+          <option value="{{ s }}" {% if current_status == s %}selected{% endif %}>{{ s }}</option>
+        {% endfor %}
+      </select>
+    </form>
+  </div>
+</div>
+
+<div class="card" style="padding:0;">
+  {% if jobs_list %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th style="width:65px;">ID</th>
+          <th>Jenis</th>
+          <th>Produk</th>
+          <th>Status</th>
+          <th>Pesan &amp; Waktu</th>
+          <th style="text-align:right;">Aksi</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for j in jobs_list %}
+        <tr>
+          <td><strong>#{{ j.id }}</strong></td>
+          <td><code>{{ j.kind }}</code></td>
+          <td>
+            {% if j.product_id %}
+              <a href="/products/{{ j.product_id }}" style="font-weight:600; text-decoration:none; color:var(--primary);">
+                #{{ j.product_id }} {{ (j.product_name or 'Produk')[:45] }}
+              </a>
+            {% else %}
+              <span style="color:var(--text-muted);">-</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if j.status == 'running' %}
+              <span class="badge" style="background:#dbeafe; color:#1e40af;">running</span>
+            {% elif j.status == 'queued' %}
+              <span class="badge" style="background:#e0e7ff; color:#3730a3;">queued</span>
+            {% elif j.status == 'done' %}
+              <span class="badge" style="background:#dcfce7; color:#166534;">done</span>
+            {% elif j.status == 'stopped' %}
+              <span class="badge" style="background:#fef3c7; color:#92400e;">stopped</span>
+            {% else %}
+              <span class="badge" style="background:#fee2e2; color:#991b1b;">{{ j.status }}</span>
+            {% endif %}
+          </td>
+          <td style="font-size:0.8rem; max-width:360px;">
+            <div style="word-break:break-word;">{{ (j.message or '-')[:160] }}</div>
+            <div style="font-size:0.72rem; color:var(--text-muted); margin-top:2px;">
+              Mulai: {{ j.created_at[:19].replace('T', ' ') if j.created_at else '-' }}
+              {% if j.finished_at %} · Selesai: {{ j.finished_at[:19].replace('T', ' ') }}{% endif %}
+            </div>
+          </td>
+          <td style="text-align:right; white-space:nowrap;">
+            {% if j.status in ['queued', 'running'] %}
+              <form method="post" action="/jobs/{{ j.id }}/stop" style="display:inline;">
+                <button type="submit" class="btn btn-sm" style="background:#d97706; border-color:#d97706; color:#fff;">⏹ Stop</button>
+              </form>
+            {% endif %}
+            <form method="post" action="/jobs/{{ j.id }}/delete" onsubmit="return confirm('Hapus job #{{ j.id }}?');" style="display:inline; margin-left:4px;">
+              <button type="submit" class="btn btn-sm" style="background:#dc2626; border-color:#dc2626; color:#fff;">Hapus</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="text-align:center; padding:24px; font-size:0.875rem; color:var(--text-muted);">
+    Belum ada job di antrean.
+  </p>
+  {% endif %}
+</div>
+{% endblock %}

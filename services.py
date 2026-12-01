@@ -429,11 +429,7 @@ def create_schedule_batch(
             f"Belum ada video final.mp4 untuk produk #{product_id}. Silakan render Flow terlebih dahulu."
         )
 
-    tiktok_pid = prod.get("tiktok_product_id")
-    if not tiktok_pid:
-        raise ValidationError(
-            f"Produk '{prod['name']}' belum memiliki TikTok Product ID. Isi terlebih dahulu di halaman produk."
-        )
+    tiktok_pid = (prod.get("tiktok_product_id") or "").strip() or None
 
     # Ambil prompt terbaru untuk caption context
     latest_prompt = get_prompt(product_id, db_path=db_path)
@@ -460,12 +456,21 @@ def create_schedule_batch(
     slots_info: list[dict[str, Any]] = []
     now = datetime.now()
 
+    def _format_caption(slot_idx: int) -> str:
+        cap_info = captions[slot_idx % len(captions)]
+        cap_hook = str(cap_info.get("caption_hook", "")).strip()
+        cap_text = cap_info.get("caption", "").strip()
+        hashtags = " ".join(cap_info.get("hashtags") or [])
+        cta = cap_info.get("cta", "").strip()
+        body = f"{cap_hook}\n\n{cap_text}".strip() if cap_hook and not cap_text.lower().startswith(cap_hook.lower()) else cap_text
+        return f"{body}\n\n{cta}\n{hashtags}".strip()
+
     if custom_slots:
         for i, cs in enumerate(custom_slots):
             slots_info.append({
                 "slot_no": i + 1,
                 "scheduled_time": cs.get("scheduled_time"),
-                "caption": cs.get("caption"),
+                "caption": cs.get("caption") or _format_caption(i),
             })
         slot_count = len(slots_info)
     else:
@@ -479,17 +484,10 @@ def create_schedule_batch(
 
         for i in range(slot_count):
             slot_dt = base_dt + timedelta(hours=i * interval_hours)
-            cap_info = captions[i % len(captions)]
-            cap_hook = str(cap_info.get("caption_hook", "")).strip()
-            cap_text = cap_info.get("caption", "").strip()
-            hashtags = " ".join(cap_info.get("hashtags") or [])
-            cta = cap_info.get("cta", "").strip()
-            body = f"{cap_hook}\n\n{cap_text}".strip() if cap_hook and not cap_text.lower().startswith(cap_hook.lower()) else cap_text
-            full_caption = f"{body}\n\n{cta}\n{hashtags}".strip()
             slots_info.append({
                 "slot_no": i + 1,
                 "scheduled_time": slot_dt.strftime("%Y-%m-%d %H:%M"),
-                "caption": full_caption,
+                "caption": _format_caption(i),
             })
 
     # Persiapkan file video (variasi ffmpeg jika perlu)
@@ -619,6 +617,7 @@ def execute_scheduled_post(post_id: int, db_path: Path | str | None = None) -> d
             caption=post["caption"],
             tiktok_product_id=post.get("tiktok_product_id"),
             tiktok_link_title=post.get("tiktok_link_title"),
+            product_name=post.get("product_name"),
             post_mode=post.get("post_mode", "schedule"),
             scheduled_time=post.get("scheduled_time"),
         )
@@ -646,3 +645,259 @@ def execute_scheduled_post(post_id: int, db_path: Path | str | None = None) -> d
                 (err_msg, _now_iso(), post_id),
             )
         raise
+
+
+def list_products_for_mass_schedule(db_path: Path | str | None = None) -> list[dict[str, Any]]:
+    """Daftar produk beserta status kesiapan untuk penjadwalan massal (final.mp4 + tiktok_product_id)."""
+    products = list_products(db_path=db_path)
+    out: list[dict[str, Any]] = []
+    for p in products:
+        videos = _find_available_videos(p["id"], db_path=db_path)
+        has_video = len(videos) > 0
+        has_tiktok_id = bool((p.get("tiktok_product_id") or "").strip())
+        ready = has_video
+        out.append({
+            "id": p["id"],
+            "name": p["name"],
+            "price": p.get("price"),
+            "sold": p.get("sold"),
+            "tiktok_product_id": p.get("tiktok_product_id"),
+            "tiktok_link_title": p.get("tiktok_link_title"),
+            "video_count": len(videos),
+            "has_video": has_video,
+            "has_tiktok_id": has_tiktok_id,
+            "ready": ready,
+            "reason": "Siap dijadwalkan" if ready else "Belum ada final.mp4",
+        })
+    return out
+
+
+def recommend_mass_schedule(
+    product_ids: list[int],
+    start_date: str,
+    slots_per_product: int = 2,
+    min_gap_minutes: int = 60,
+    db_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Minta AI merekomendasikan jam tayang terbaik per produk dengan menghindari slot eksisting."""
+    if not product_ids:
+        raise ValidationError("Pilih minimal 1 produk untuk dicek rekomendasi jam AI.")
+
+    selected: list[dict[str, Any]] = []
+    for pid in product_ids:
+        prod = get_product(pid, db_path=db_path)
+        if prod:
+            selected.append(prod)
+    if not selected:
+        raise ValidationError("Produk yang dipilih tidak ditemukan.")
+
+    with db_session(db_path) as conn:
+        rows = conn.execute(
+            "SELECT scheduled_time FROM scheduled_posts WHERE status IN ('pending', 'posting', 'scheduled') AND scheduled_time IS NOT NULL"
+        ).fetchall()
+    existing_times = [r["scheduled_time"] for r in rows if r["scheduled_time"]]
+
+    import generator
+
+    return generator.recommend_schedule_slots(
+        products=selected,
+        start_date=start_date,
+        slots_per_product=max(1, min(6, slots_per_product)),
+        min_gap_minutes=max(15, min_gap_minutes),
+        existing_times=existing_times,
+    )
+
+
+def create_mass_schedule(
+    items: list[dict[str, Any]],
+    post_mode: str = "schedule",
+    db_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Buat batch jadwal TikTok Studio untuk banyak produk sekaligus."""
+    if not items:
+        raise ValidationError("Pilih minimal 1 produk untuk dijadwalkan.")
+
+    batches: list[dict[str, Any]] = []
+    total_slots = 0
+    for item in items:
+        pid = int(item["product_id"])
+        times = [t.strip() for t in item.get("times", []) if t and t.strip()]
+        if not times:
+            continue
+        custom_slots = [{"scheduled_time": t} for t in times]
+        res = create_schedule_batch(
+            product_id=pid,
+            slot_count=len(custom_slots),
+            post_mode=post_mode,
+            custom_slots=custom_slots,
+            db_path=db_path,
+        )
+        batches.append(res)
+        total_slots += res["slot_count"]
+
+    if total_slots == 0:
+        raise ValidationError("Tidak ada slot waktu valid yang dikirim untuk dijadwalkan.")
+
+    return {
+        "product_count": len(batches),
+        "total_slots": total_slots,
+        "batches": batches,
+    }
+
+
+def execute_all_pending_schedules(db_path: Path | str | None = None) -> dict[str, Any]:
+    """Jalankan semua antrean berstatus pending secara berurutan ke TikTok Studio."""
+    with db_session(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id FROM scheduled_posts WHERE status = 'pending' ORDER BY scheduled_time ASC, id ASC"
+        ).fetchall()
+
+    post_ids = [int(r["id"]) for r in rows]
+    succeeded = 0
+    failed = 0
+    for pid in post_ids:
+        try:
+            execute_scheduled_post(pid, db_path=db_path)
+            succeeded += 1
+        except Exception as e:
+            logger.warning("Gagal eksekusi scheduled post #%d: %s", pid, e)
+            failed += 1
+
+    return {"total": len(post_ids), "succeeded": succeeded, "failed": failed}
+
+
+def reschedule_post(
+    post_id: int, new_scheduled_time: str, db_path: Path | str | None = None
+) -> dict[str, Any]:
+    """Ubah waktu tayang jadwal dan reset status menjadi pending agar bisa dijalankan ulang."""
+    raw = (new_scheduled_time or "").strip().replace("T", " ")
+    if len(raw) == 16:
+        pass
+    try:
+        dt = datetime.strptime(raw[:16], "%Y-%m-%d %H:%M")
+    except ValueError as e:
+        raise ValidationError("Format waktu reschedule harus YYYY-MM-DD HH:MM.") from e
+
+    formatted = dt.strftime("%Y-%m-%d %H:%M")
+    with db_session(db_path) as conn:
+        row = conn.execute("SELECT id FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()
+        if not row:
+            raise ValidationError(f"Jadwal #{post_id} tidak ditemukan.")
+        conn.execute(
+            """
+            UPDATE scheduled_posts
+            SET scheduled_time = ?, status = 'pending', result_message = NULL, executed_at = NULL
+            WHERE id = ?
+            """,
+            (formatted, post_id),
+        )
+    updated = get_scheduled_post(post_id, db_path=db_path)
+    assert updated is not None
+    return updated
+
+
+def bulk_delete_scheduled_posts(
+    post_ids: list[int], db_path: Path | str | None = None
+) -> int:
+    """Hapus beberapa jadwal sekaligus berdasarkan daftar ID."""
+    clean_ids = [int(pid) for pid in post_ids if int(pid) > 0]
+    if not clean_ids:
+        return 0
+    placeholders = ",".join("?" for _ in clean_ids)
+    with db_session(db_path) as conn:
+        cur = conn.execute(
+            f"DELETE FROM scheduled_posts WHERE id IN ({placeholders})",
+            tuple(clean_ids),
+        )
+        return cur.rowcount or 0
+
+
+def delete_product(product_id: int, db_path: Path | str | None = None) -> bool:
+    """Hapus produk beserta relasi DB (cascade) dan folder gambar/video lokal."""
+    import shutil
+
+    with db_session(db_path) as conn:
+        row = conn.execute("SELECT id FROM products WHERE id = ?", (product_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM jobs WHERE product_id = ?", (product_id,))
+        conn.execute("DELETE FROM products WHERE id = ?", (product_id,))
+
+    shutil.rmtree(config.IMAGES_DIR / str(product_id), ignore_errors=True)
+    shutil.rmtree(config.VIDEOS_DIR / str(product_id), ignore_errors=True)
+    return True
+
+
+def set_primary_image(
+    product_id: int, filename: str, db_path: Path | str | None = None
+) -> str:
+    """Tukar foto pilihan dengan foto utama (posisi 1) di disk agar menjadi anchor default."""
+    import shutil
+
+    safe_name = Path(filename).name
+    if not safe_name or safe_name != filename:
+        raise ValidationError("Nama file gambar tidak valid.")
+
+    prod = get_product(product_id, db_path=db_path)
+    if not prod:
+        raise ValidationError(f"Produk #{product_id} tidak ditemukan.")
+
+    imgs = prod.get("images") or []
+    if not imgs:
+        raise ValidationError("Produk belum memiliki gambar.")
+
+    first_path = Path(imgs[0]["local_path"]).resolve()
+    target_path = (config.IMAGES_DIR / str(product_id) / safe_name).resolve()
+    if not target_path.exists() or target_path.parent != (config.IMAGES_DIR / str(product_id)).resolve():
+        raise ValidationError(f"File gambar {safe_name} tidak ditemukan.")
+
+    if target_path != first_path and first_path.exists():
+        tmp = first_path.with_name(f".swap_{first_path.name}")
+        shutil.move(str(first_path), str(tmp))
+        shutil.move(str(target_path), str(first_path))
+        shutil.move(str(tmp), str(target_path))
+
+    shutil.rmtree(config.VIDEOS_DIR / str(product_id) / "_ref_cache", ignore_errors=True)
+    return first_path.name
+
+
+def update_scene_reference_image(
+    product_id: int,
+    version: int,
+    scene_no: int,
+    reference_image: str | None,
+    db_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Perbarui foto referensi (atau ubah ke AI Clip) pada satu scene di plan_json."""
+    prompt_rec = get_prompt(product_id, version, db_path=db_path)
+    if not prompt_rec:
+        raise ValidationError(f"Prompt v{version} untuk produk #{product_id} tidak ditemukan.")
+
+    ref_clean = Path(reference_image).name if (reference_image or "").strip() else None
+    if ref_clean:
+        img_path = (config.IMAGES_DIR / str(product_id) / ref_clean).resolve()
+        if not img_path.exists() or img_path.parent != (config.IMAGES_DIR / str(product_id)).resolve():
+            raise ValidationError(f"Gambar referensi {ref_clean} tidak ditemukan.")
+
+    plan = prompt_rec["plan"]
+    found = False
+    for sc in plan.get("scenes", []):
+        if int(sc.get("scene_no", 0)) == int(scene_no):
+            if ref_clean:
+                sc["visual_type"] = "product_photo"
+                sc["reference_image"] = ref_clean
+            else:
+                sc["visual_type"] = "ai_clip"
+                sc["reference_image"] = None
+            found = True
+            break
+
+    if not found:
+        raise ValidationError(f"Scene #{scene_no} tidak ditemukan pada prompt v{version}.")
+
+    with db_session(db_path) as conn:
+        conn.execute(
+            "UPDATE video_prompts SET plan_json = ? WHERE product_id = ? AND version = ?",
+            (json.dumps(plan, ensure_ascii=False), product_id, version),
+        )
+    return plan

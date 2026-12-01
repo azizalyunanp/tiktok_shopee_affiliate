@@ -37,24 +37,119 @@
   <div id="tiktok-login-notice" style="margin-top:10px;"></div>
 </div>
 
+{% if created_slots %}
+  <div style="background:#dcfce7; border:1px solid #bbf7d0; color:#166534; padding:10px 14px; border-radius:6px; margin-bottom:16px; font-size:0.875rem;">
+    ✓ Berhasil membuat <strong>{{ created_slots }} slot</strong> jadwal ke antrean TikTok Studio!
+  </div>
+{% endif %}
+{% if mass_error %}
+  <div style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:10px 14px; border-radius:6px; margin-bottom:16px; font-size:0.875rem;">
+    ⚠ Gagal menjadwalkan massal: {{ mass_error }}
+  </div>
+{% endif %}
+
+<!-- Penjadwalan Massal Multi-Produk + AI Schedule Advisor -->
+<div class="card" style="margin-bottom:16px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+    <h3 style="margin:0;">🚀 Jadwalkan Massal (Multi-Produk)</h3>
+    <span class="badge" style="background:#e0e7ff; color:#3730a3;">✨ AI Schedule Advisor</span>
+  </div>
+  <p style="font-size:0.82rem; color:var(--text-muted); margin-bottom:12px;">
+    Centang produk yang siap tayang, minta AI rekomendasikan jam tayang terbaik (WIB) tanpa bentrok, edit bila perlu, lalu buat semua antrean sekaligus.
+  </p>
+
+  <form id="mass-schedule-form" method="post" action="/schedules/mass-create">
+    <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:12px; padding:10px; background:#f8fafc; border:1px solid var(--border); border-radius:6px;">
+      <div>
+        <label style="display:block; font-size:0.75rem; font-weight:600; margin-bottom:3px;">Tanggal Mulai</label>
+        <input type="date" name="start_date" value="{{ default_start_date }}" class="form-control" style="font-size:0.82rem; padding:5px 8px;">
+      </div>
+      <div>
+        <label style="display:block; font-size:0.75rem; font-weight:600; margin-bottom:3px;">Slot / Produk</label>
+        <input type="number" name="slots_per_product" value="2" min="1" max="6" class="form-control" style="width:72px; font-size:0.82rem; padding:5px 8px;">
+      </div>
+      <div>
+        <label style="display:block; font-size:0.75rem; font-weight:600; margin-bottom:3px;">Jeda Min (menit)</label>
+        <input type="number" name="min_gap_minutes" value="60" min="15" max="480" class="form-control" style="width:92px; font-size:0.82rem; padding:5px 8px;">
+      </div>
+      <div>
+        <label style="display:block; font-size:0.75rem; font-weight:600; margin-bottom:3px;">Mode Upload</label>
+        <select name="post_mode" class="form-control" style="font-size:0.82rem; padding:5px 8px;">
+          <option value="schedule" selected>Schedule (Jadwal Tayang)</option>
+          <option value="draft">Simpan Draft</option>
+          <option value="post">Langsung Post</option>
+        </select>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <button type="button"
+                class="btn btn-sm"
+                style="background:#4f46e5; border-color:#4f46e5;"
+                hx-post="/schedules/ai-recommend"
+                hx-include="#mass-schedule-form"
+                hx-target="#mass-schedule-body"
+                hx-swap="innerHTML"
+                hx-indicator="#ai-busy">
+          ✨ Cek Rekomendasi Jam AI
+        </button>
+        <span id="ai-busy" class="htmx-indicator" style="font-size:0.75rem; color:var(--text-muted);">menganalisis…</span>
+      </div>
+    </div>
+
+    <div id="mass-schedule-body">
+      {% include "partials/mass_schedule_table.html" %}
+    </div>
+
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:12px;">
+      <button type="button" class="btn btn-secondary btn-sm" onclick="document.querySelectorAll('.mass-prod-cb:not(:disabled)').forEach(c => c.checked = true);">
+        Pilih Semua Siap
+      </button>
+      <button type="submit" class="btn btn-sm">
+        📅 Buat Semua Jadwal
+      </button>
+    </div>
+  </form>
+</div>
+
 <div class="card">
   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
     <h3 style="margin:0;">Daftar Antrean ({{ posts|length }})</h3>
-    <form method="get" action="/schedules" style="display:flex; gap:8px; align-items:center;">
-      <select name="status" class="form-control" style="width:auto; font-size:0.8rem;" onchange="this.form.submit()">
-        <option value="">Semua Status</option>
-        {% for s in ['pending', 'posting', 'scheduled', 'posted', 'draft', 'failed', 'cancelled'] %}
-          <option value="{{ s }}" {% if current_status == s %}selected{% endif %}>{{ s }}</option>
-        {% endfor %}
-      </select>
-    </form>
+    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+      {% if pending_count > 0 %}
+        <button type="button"
+                class="btn btn-sm"
+                hx-post="/schedules/execute-pending"
+                hx-target="#batch-exec-status"
+                hx-swap="innerHTML">
+          ▶ Jalankan Semua Pending ({{ pending_count }})
+        </button>
+      {% endif %}
+      {% if posts %}
+        <form id="bulk-delete-form" method="post" action="/schedules/bulk-delete" onsubmit="return confirm('Hapus semua jadwal yang dicentang?');" style="margin:0;">
+          <button type="submit" class="btn btn-secondary btn-sm" style="color:#dc2626; border-color:#fca5a5;">
+            🗑 Hapus Terpilih
+          </button>
+        </form>
+      {% endif %}
+      <form method="get" action="/schedules" style="display:flex; gap:8px; align-items:center;">
+        <select name="status" class="form-control" style="width:auto; font-size:0.8rem;" onchange="this.form.submit()">
+          <option value="">Semua Status</option>
+          {% for s in ['pending', 'posting', 'scheduled', 'posted', 'draft', 'failed', 'cancelled'] %}
+            <option value="{{ s }}" {% if current_status == s %}selected{% endif %}>{{ s }}</option>
+          {% endfor %}
+        </select>
+      </form>
+    </div>
   </div>
+  <div id="batch-exec-status" style="margin-bottom:8px;"></div>
 
   {% if posts %}
   <div style="overflow-x:auto;">
     <table style="width:100%; border-collapse:collapse;">
       <thead>
         <tr style="border-bottom:2px solid var(--border); text-align:left;">
+          <th style="padding:8px 6px; width:28px;">
+            <input type="checkbox" title="Pilih semua" onclick="document.querySelectorAll('.post-chk').forEach(c => c.checked = this.checked)">
+          </th>
           <th style="padding:8px 6px; font-size:0.8rem;">Produk</th>
           <th style="padding:8px 6px; font-size:0.8rem;">Jadwal</th>
           <th style="padding:8px 6px; font-size:0.8rem;">Caption &amp; Video</th>

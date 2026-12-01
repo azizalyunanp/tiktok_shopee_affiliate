@@ -8,8 +8,11 @@
       Sumber: {{ product.source }} | Toko: {{ product.shop_name or '-' }}
     </div>
   </div>
-  <div>
+  <div style="display:flex; align-items:center; gap:8px;">
     <span class="badge badge-{{ product.status }}">{{ product.status }}</span>
+    <form method="post" action="/products/{{ product.id }}/delete" onsubmit="return confirm('Hapus produk ini beserta semua foto, prompt, video, dan jadwalnya?');" style="display:inline;">
+      <button type="submit" class="btn btn-sm" style="background:#dc2626; border-color:#dc2626; color:#fff;">🗑 Hapus Produk</button>
+    </form>
   </div>
 </div>
 
@@ -19,9 +22,19 @@
   <div class="grid-gallery">
     {% for img in product.images %}
       {% set fname = img.local_path.replace('\\', '/').split('/')[-1] %}
-      <a href="/images/{{ product.id }}/{{ fname }}" target="_blank" rel="noopener noreferrer" title="Buka gambar HD di tab baru" style="display:inline-block; transition:transform 0.15s ease;">
-        <img src="/images/{{ product.id }}/{{ fname }}" class="thumbnail-md" alt="Foto #{{ img.position }}" style="cursor:zoom-in;">
-      </a>
+      <div style="display:flex; flex-direction:column; align-items:center; gap:4px;">
+        <a href="/images/{{ product.id }}/{{ fname }}" target="_blank" rel="noopener noreferrer" title="Buka gambar HD di tab baru" style="display:inline-block; transition:transform 0.15s ease;">
+          <img src="/images/{{ product.id }}/{{ fname }}" class="thumbnail-md" alt="Foto #{{ img.position }}" style="cursor:zoom-in;">
+        </a>
+        {% if loop.first %}
+          <span class="badge" style="background:#dcfce7; color:#15803d; font-size:0.68rem;">✓ Foto Utama</span>
+        {% else %}
+          <form method="post" action="/products/{{ product.id }}/images/set-primary" style="margin:0;">
+            <input type="hidden" name="filename" value="{{ fname }}">
+            <button type="submit" class="btn btn-secondary btn-sm" style="font-size:0.68rem; padding:2px 6px;">Jadikan Utama</button>
+          </form>
+        {% endif %}
+      </div>
     {% else %}
       <p style="font-size:0.875rem; color:var(--text-muted);">Belum ada foto tersimpan.</p>
     {% endfor %}
@@ -59,7 +72,21 @@
 
 <!-- Generate Prompt Box -->
 <div class="card">
-  <h3>Generate Video Plan</h3>
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+    <h3 style="margin:0;">Generate Video Plan</h3>
+    <div style="display:flex; align-items:center; gap:8px;">
+      <button type="button"
+              class="btn btn-secondary btn-sm"
+              hx-get="/ai/status"
+              hx-target="#ai-status-result"
+              hx-swap="innerHTML"
+              hx-indicator="#ai-check-busy">
+        🔍 Cek Koneksi AI
+      </button>
+      <span id="ai-check-busy" class="htmx-indicator" style="font-size:0.75rem; color:var(--text-muted);">mengecek…</span>
+    </div>
+  </div>
+  <div id="ai-status-result" style="margin-bottom:8px;"></div>
   <p style="font-size:0.875rem; color:var(--text-muted); margin-bottom:12px;">
     Pilih gaya narasi dan target total durasi. Model AI akan menyusun scene, hook, visual prompt untuk Google Flow/Veo, dan voiceover.
   </p>
@@ -68,9 +95,9 @@
       <div class="form-group" style="flex:1;">
         <label for="style">Gaya Narasi</label>
         <select name="style" id="style" class="form-control">
+          <option value="storytelling" selected>Storytelling (Hook Cerita)</option>
           <option value="santai">Santai</option>
           <option value="informatif">Informatif</option>
-          <option value="storytelling">Storytelling</option>
         </select>
       </div>
       <div class="form-group" style="flex:1;">
@@ -83,6 +110,12 @@
         <input type="checkbox" name="has_voiceover" value="true">
         <span><strong>Sertakan Voiceover Bahasa Indonesia</strong> (Default tidak dicentang: Mode Musik Marketing Profesional tanpa narator)</span>
       </label>
+      <div style="margin-left:24px; display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
+        <span style="font-size:0.75rem; color:var(--text-muted);">Estimasi saat render ElevenLabs: <strong>~150–350 credit/video</strong> (1 karakter = 1 credit)</span>
+        <div hx-get="/elevenlabs/credits" hx-trigger="load" hx-swap="innerHTML">
+          <span style="font-size:0.75rem; color:var(--text-muted);">Memuat sisa credit…</span>
+        </div>
+      </div>
       <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.875rem;">
         <input type="checkbox" name="use_vision" value="true">
         <span><strong>Analisis foto dengan Vision</strong> (+10–15 detik, mendeteksi bentuk kemasan & warna asli dari foto produk)</span>
@@ -119,7 +152,7 @@
 <div class="card">
   <h3>TikTok Studio &amp; Jadwal Post</h3>
   <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:12px;">
-    Isi <strong>TikTok Product ID</strong> dari modal <em>Showcase products</em> agar video bisa ditautkan ke keranjang kuning, lalu buat batch jadwal upload otomatis.
+    <strong>TikTok Product ID</strong> bersifat opsional — jika dikosongkan, bot otomatis mencari produk di Etalase berdasarkan nama produk (jika tidak ketemu, video disimpan sebagai <em>draft</em> agar aman).
   </p>
 
   {% include "partials/tiktok_info_form.html" %}

@@ -207,6 +207,22 @@ def validate_plan(
             f"Jumlah durasi scene ({sum_scenes_duration}s) tidak sama dengan total_duration_sec ({total_duration}s)."
         )
 
+    valid_stages = ("hook", "masalah", "solusi", "cta")
+    present_stages: list[str] = []
+    for idx, sc in enumerate(scenes, start=1):
+        if isinstance(sc, dict) and sc.get("story_stage") is not None:
+            st = str(sc.get("story_stage")).strip().lower()
+            if st not in valid_stages:
+                errors.append(f"story_stage scene #{idx} tidak valid: '{st}'. Harus salah satu dari hook/masalah/solusi/cta.")
+            else:
+                present_stages.append(st)
+    if present_stages and len(scenes) >= 4:
+        missing = [s for s in valid_stages if s not in present_stages]
+        if missing:
+            errors.append(f"Alur cerita belum lengkap (kurang tahap: {', '.join(missing)}). Wajib ada hook -> masalah -> solusi -> cta.")
+        elif [valid_stages.index(s) for s in present_stages] != sorted(valid_stages.index(s) for s in present_stages):
+            errors.append("Urutan story_stage tidak sesuai alur wajib: hook -> masalah -> solusi -> cta.")
+
     # Check claims used vs voiceover numbers
     combined_text = " ".join(all_voiceovers)
     has_numbers = bool(re.search(r"\d+", combined_text))

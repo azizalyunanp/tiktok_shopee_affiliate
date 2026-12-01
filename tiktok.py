@@ -613,6 +613,17 @@ def parse_tiktok_url(url: str) -> str:
     raise ValueError(f"Format URL TikTok tidak dapat diparse: {url}")
 
 
+def _is_security_check_html(raw_html: str) -> bool:
+    if not raw_html:
+        return False
+    m_title = re.search(r"<title[^>]*>(.*?)</title>", raw_html, re.IGNORECASE | re.DOTALL)
+    title = (m_title.group(1) if m_title else "").strip().lower()
+    if "security check" in title or "captcha" in title:
+        return True
+    low = raw_html.lower()
+    return len(raw_html) < 25000 and ("security check" in low or "verify to continue" in low)
+
+
 def scrape_tiktok_product(url: str, headless: bool = True) -> ProductData:
     logger.info("Membuka halaman TikTok/Tokopedia: %s", url)
 
@@ -646,96 +657,100 @@ def scrape_tiktok_product(url: str, headless: bool = True) -> ProductData:
             final_url = str(resp.url)
             raw_html = resp.text
 
-            # Parse og_info dari URL query jika ada
-            parsed_loc = urllib.parse.urlparse(final_url)
-            qs = urllib.parse.parse_qs(parsed_loc.query)
-            if "og_info" in qs:
-                try:
-                    og_info = json.loads(qs["og_info"][0])
-                    if og_info.get("title") and not name:
-                        name = og_info["title"]
-                    if og_info.get("image"):
-                        raw_img = og_info["image"].replace(r"\/", "/")
-                        if raw_img not in image_urls:
-                            image_urls.append(raw_img)
-                except Exception:
-                    pass
+            if _is_security_check_html(raw_html):
+                logger.info("HTTP pass terkena Security Check, lanjut ke Playwright persistent profile...")
+            else:
+                # Parse og_info dari URL query jika ada
+                parsed_loc = urllib.parse.urlparse(final_url)
+                qs = urllib.parse.parse_qs(parsed_loc.query)
+                if "og_info" in qs:
+                    try:
+                        og_info = json.loads(qs["og_info"][0])
+                        if og_info.get("title") and not name:
+                            name = og_info["title"]
+                        if og_info.get("image"):
+                            raw_img = og_info["image"].replace(r"\/", "/")
+                            if raw_img not in image_urls:
+                                image_urls.append(raw_img)
+                    except Exception:
+                        pass
 
-            # Ambil semua foto produk HD (800:800) dari HTML
-            raw_matches = re.findall(
-                r'https://[^\s\"\'<>]*(?:ibyteimg\.com|byteoversea\.com)/[^\s\"\'<>]+',
-                raw_html,
-            )
-            for m in raw_matches:
-                clean = html.unescape(m).replace(r"\/", "/").replace("\\u002F", "/")
-                clean = clean.split('\\"')[0].split('"')[0].split("'")[0]
-                if "800:800" in clean:
-                    if clean not in image_urls:
-                        image_urls.append(clean)
+                # Ambil semua foto produk HD (800:800) dari HTML
+                raw_matches = re.findall(
+                    r'https://[^\s\"\'<>]*(?:ibyteimg\.com|byteoversea\.com)/[^\s\"\'<>]+',
+                    raw_html,
+                )
+                for m in raw_matches:
+                    clean = html.unescape(m).replace(r"\/", "/").replace("\\u002F", "/")
+                    clean = clean.split('\\"')[0].split('"')[0].split("'")[0]
+                    if "800:800" in clean:
+                        if clean not in image_urls:
+                            image_urls.append(clean)
 
-            # Ekstrak nama jika belum ada
-            if not name:
-                m_title = re.search(r'<title>(.*?)</title>', raw_html, re.IGNORECASE)
-                if m_title:
-                    name = html.unescape(m_title.group(1))
+                # Ekstrak nama jika belum ada
+                if not name:
+                    m_title = re.search(r'<title>(.*?)</title>', raw_html, re.IGNORECASE)
+                    if m_title:
+                        name = html.unescape(m_title.group(1))
 
-            # Ekstrak toko jika ada
-            m_shop = re.search(r'Sold by\s+([^<\\\"\n\']+)', raw_html)
-            if m_shop:
-                shop_name = m_shop.group(1).strip()
+                # Ekstrak toko jika ada
+                m_shop = re.search(r'Sold by\s+([^<\\\"\n\']+)', raw_html)
+                if m_shop:
+                    shop_name = m_shop.group(1).strip()
+    except ScrapeError:
+        raise
     except Exception as e:
         logger.debug("HTTP pass error: %s", e)
 
-    # Cara 2: Playwright Chromium jika belum dapat nama atau gambar
+    # Cara 2: Playwright Chromium dengan persistent profile jika belum dapat nama atau gambar
     if not name or not image_urls:
         try:
             with sync_playwright() as p:
-                browser = p.chromium.launch(
+                context = p.chromium.launch_persistent_context(
+                    user_data_dir=str(config.BROWSER_PROFILE_DIR),
                     headless=headless,
+                    locale="id-ID",
+                    timezone_id="Asia/Jakarta",
+                    viewport={"width": 1280, "height": 800},
                     args=["--disable-blink-features=AutomationControlled"],
                 )
-                context_kwargs: dict[str, Any] = {
-                    "user_agent": (
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                        "AppleWebKit/537.36 (KHTML, like Gecko) "
-                        "Chrome/124.0.0.0 Safari/537.36"
-                    ),
-                    "locale": "id-ID",
-                    "timezone_id": "Asia/Jakarta",
-                }
-                if SESSION_FILE.exists() and SESSION_FILE.stat().st_size > 10:
-                    context_kwargs["storage_state"] = str(SESSION_FILE)
-
-                context = browser.new_context(**context_kwargs)
                 page = context.new_page()
+                page.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined });")
 
-                page.goto(url, wait_until="networkidle", timeout=30000)
-                page.wait_for_timeout(2000)
+                page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                page.wait_for_timeout(2500)
 
                 title_page = page.title() or ""
-                if "Security Check" not in title_page and "Bot" not in title_page:
-                    final_url = page.url
-                    og_title = page.evaluate("() => document.querySelector('meta[property=\"og:title\"]')?.content") or ""
-                    og_desc = page.evaluate("() => document.querySelector('meta[property=\"og:description\"]')?.content") or ""
-                    og_image = page.evaluate("() => document.querySelector('meta[property=\"og:image\"]')?.content") or ""
+                if "Security Check" in title_page or "Bot" in title_page or "Captcha" in title_page:
+                    context.close()
+                    raise ScrapeError(
+                        "Tokopedia/TikTok Shop menampilkan halaman Security Check / captcha. "
+                        "Scraping ditolak — silakan masukkan produk secara manual."
+                    )
+                final_url = page.url
+                og_title = page.evaluate("() => document.querySelector('meta[property=\"og:title\"]')?.content") or ""
+                og_desc = page.evaluate("() => document.querySelector('meta[property=\"og:description\"]')?.content") or ""
+                og_image = page.evaluate("() => document.querySelector('meta[property=\"og:image\"]')?.content") or ""
 
-                    if og_title:
-                        name = og_title
+                if og_title:
+                    name = og_title
 
-                    page_imgs = page.evaluate("""() => {
-                        const imgs = Array.from(document.querySelectorAll('img'))
-                            .map(i => i.src)
-                            .filter(s => s && s.includes('ibyteimg.com') && (s.includes('800:800') || s.includes('resize') || s.includes('origin')));
-                        return Array.from(new Set(imgs));
-                    }""")
-                    for im in page_imgs:
-                        if im not in image_urls:
-                            image_urls.append(im)
+                page_imgs = page.evaluate("""() => {
+                    const imgs = Array.from(document.querySelectorAll('img'))
+                        .map(i => i.src)
+                        .filter(s => s && s.includes('ibyteimg.com') && (s.includes('800:800') || s.includes('resize') || s.includes('origin')));
+                    return Array.from(new Set(imgs));
+                }""")
+                for im in page_imgs:
+                    if im not in image_urls:
+                        image_urls.append(im)
 
-                    if og_image and og_image not in image_urls:
-                        image_urls.insert(0, og_image)
+                if og_image and og_image not in image_urls:
+                    image_urls.insert(0, og_image)
 
-                browser.close()
+                context.close()
+        except ScrapeError:
+            raise
         except Exception as e:
             logger.warning("Playwright pass: %s", e)
 

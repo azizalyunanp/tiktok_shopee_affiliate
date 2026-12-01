@@ -345,8 +345,10 @@ def test_save_tiktok_info_endpoint(client):
 
 
 def test_schedules_page_renders(client, monkeypatch, tmp_path):
+    import config
     import tiktok_uploader
 
+    monkeypatch.setattr(config, "TIKTOK_CHROME_CDP_URL", "")
     monkeypatch.setattr(tiktok_uploader, "SESSION_FILE", tmp_path / "nope.json")
     res = client.get("/schedules")
     assert res.status_code == 200
@@ -361,3 +363,316 @@ def test_create_schedule_endpoint_requires_video(client):
     res = client.post(f"/products/{prod_id}/schedule", data={"slot_count": 2, "post_mode": "schedule"})
     assert res.status_code == 200
     assert "Belum ada video" in res.text
+
+
+def test_mass_schedule_ai_recommend_and_create(client, monkeypatch, tmp_path):
+    import config
+    import generator
+    import tiktok_uploader
+
+    monkeypatch.setattr(tiktok_uploader, "SESSION_FILE", tmp_path / "nope.json")
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+
+    p1 = services.add_manual_product({"name": "Setelan Anak", "tiktok_product_id": "111222"}, [])
+    p2 = services.add_manual_product({"name": "Belum Ada Video", "tiktok_product_id": "333444"}, [])
+
+    vdir = config.VIDEOS_DIR / str(p1) / "v1"
+    vdir.mkdir(parents=True)
+    (vdir / "final.mp4").write_bytes(b"fake_mp4")
+
+    # Cek readiness: p1 siap, p2 belum siap
+    readiness = services.list_products_for_mass_schedule()
+    by_id = {r["id"]: r for r in readiness}
+    assert by_id[p1]["ready"] is True
+    assert by_id[p2]["ready"] is False
+
+    monkeypatch.setattr(
+        generator,
+        "recommend_schedule_slots",
+        lambda products, start_date, slots_per_product=2, min_gap_minutes=60, existing_times=None: {
+            "summary": "Jam terbaik pagi & malam WIB.",
+            "recommendations": [
+                {"product_id": p["id"], "slots": ["2099-12-01 07:30", "2099-12-01 19:30"], "reason": "Audiens aktif"}
+                for p in products
+            ],
+            "source": "ai",
+        },
+    )
+
+    rec_res = client.post(
+        "/schedules/ai-recommend",
+        data={"product_ids": [str(p1)], "start_date": "2099-12-01", "slots_per_product": "2", "min_gap_minutes": "60"},
+    )
+    assert rec_res.status_code == 200
+    assert "Jam terbaik pagi" in rec_res.text
+    assert "2099-12-01 07:30" in rec_res.text
+
+    monkeypatch.setattr(
+        generator,
+        "generate_caption_options",
+        lambda prod, count=3: [
+            {"caption_hook": "Hook 1", "caption": "Cap 1", "hashtags": ["#fyp"], "cta": "Klik keranjang kuning!"},
+            {"caption_hook": "Hook 2", "caption": "Cap 2", "hashtags": ["#racun"], "cta": "Cek keranjang kuning!"},
+        ],
+    )
+    monkeypatch.setattr(
+        tiktok_uploader,
+        "create_video_variation",
+        lambda src, dst, slot_no: (dst.parent.mkdir(parents=True, exist_ok=True), dst.write_bytes(b"var"), dst)[2],
+    )
+
+    create_res = client.post(
+        "/schedules/mass-create",
+        data={"product_ids": [str(p1)], f"slots_{p1}": ["2099-12-01 07:30", "2099-12-01 19:30"], "post_mode": "schedule"},
+        follow_redirects=False,
+    )
+    assert create_res.status_code == 303
+    assert "created=2" in create_res.headers["location"]
+
+    posts = services.list_scheduled_posts()
+    assert len(posts) == 2
+    assert {p["scheduled_time"] for p in posts} == {"2099-12-01 07:30", "2099-12-01 19:30"}
+    assert posts[0]["caption"] != posts[1]["caption"]
+
+
+def test_elevenlabs_credits_endpoint(client, monkeypatch):
+    import flow_runner
+
+    monkeypatch.setattr(
+        flow_runner,
+        "get_elevenlabs_credits",
+        lambda force_refresh=False: {"ok": True, "tier": "free", "used": 9900, "limit": 10000, "remaining": 100},
+    )
+    res_ok = client.get("/elevenlabs/credits?estimated=50")
+    assert res_ok.status_code == 200
+    assert "100 / 10,000" in res_ok.text
+    assert "Cukup" in res_ok.text
+
+    res_low = client.get("/elevenlabs/credits?estimated=250")
+    assert res_low.status_code == 200
+    assert "Kurang dari estimasi (250 credit)" in res_low.text
+
+
+def test_delete_product_endpoint(client, monkeypatch, tmp_path):
+    import config
+
+    monkeypatch.setattr(config, "IMAGES_DIR", tmp_path / "images")
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+
+    prod_id = services.add_manual_product({"name": "Produk Hapus"}, [])
+    img_dir = config.IMAGES_DIR / str(prod_id)
+    img_dir.mkdir(parents=True)
+    (img_dir / "01.jpg").write_bytes(b"img")
+
+    res = client.post(f"/products/{prod_id}/delete", follow_redirects=False)
+    assert res.status_code == 303
+    assert res.headers["location"] == "/"
+    assert services.get_product(prod_id) is None
+    assert not img_dir.exists()
+
+    res_404 = client.post(f"/products/{prod_id}/delete", follow_redirects=False)
+    assert res_404.status_code == 404
+
+
+def test_ai_status_endpoint(client, monkeypatch):
+    import generator
+
+    monkeypatch.setattr(
+        generator,
+        "check_ai_model_health",
+        lambda timeout_seconds=12.0: {"ok": True, "model": "test-model", "latency_ms": 120, "reply": "OK"},
+    )
+    res_ok = client.get("/ai/status")
+    assert res_ok.status_code == 200
+    assert "test-model" in res_ok.text
+    assert "120 ms" in res_ok.text
+
+    monkeypatch.setattr(
+        generator,
+        "check_ai_model_health",
+        lambda timeout_seconds=12.0: {"ok": False, "model": "test-model", "latency_ms": 12000, "error": "Timeout"},
+    )
+    res_err = client.get("/ai/status")
+    assert res_err.status_code == 200
+    assert "bermasalah" in res_err.text
+    assert "Timeout" in res_err.text
+
+
+def test_jobs_list_stop_and_delete(client):
+    from db import db_session
+    import jobs
+
+    with db_session() as conn:
+        cur = conn.execute(
+            "INSERT INTO jobs (kind, product_id, payload, status, created_at) VALUES (?, ?, ?, ?, ?)",
+            ("generate", None, "{}", "running", "2026-12-01T00:00:00+00:00"),
+        )
+        job_id = int(cur.lastrowid)
+
+    page = client.get("/jobs")
+    assert page.status_code == 200
+    assert f"#{job_id}" in page.text
+    assert "running" in page.text
+
+    stop_res = client.post(f"/jobs/{job_id}/stop", follow_redirects=False)
+    assert stop_res.status_code == 303
+    assert jobs.get(job_id)["status"] == "stopped"
+
+    del_res = client.post(f"/jobs/{job_id}/delete", follow_redirects=False)
+    assert del_res.status_code == 303
+    assert jobs.get(job_id) is None
+
+
+def test_ai_health_page(client):
+    res = client.get("/ai-health")
+    assert res.status_code == 200
+    assert "Cek Kesehatan Model AI" in res.text
+    assert "/ai/status" in res.text
+
+
+def test_prompt_view_tojson_without_sound_effects(client):
+    from db import db_session
+    import json
+
+    prod_id = services.add_manual_product({"name": "Produk Tanpa SFX"}, [])
+    plan = {
+        "hook": "Hook singkat",
+        "caption_hook": "Caption hook",
+        "caption": "Caption utama",
+        "cta": "Klik keranjang kuning",
+        "hashtags": ["#fyp"],
+        "scenes": [
+            {
+                "scene_no": 1,
+                "story_stage": "hook",
+                "duration_sec": 6,
+                "visual_type": "ai_video",
+                "flow_prompt": {"subject": "Botol", "action": "Static"},
+            }
+        ],
+    }
+    with db_session() as conn:
+        conn.execute(
+            "INSERT INTO video_prompts (product_id, version, style, duration, plan_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (prod_id, 1, "santai", 6, json.dumps(plan), "2026-12-01T00:00:00+00:00"),
+        )
+
+    res = client.get(f"/products/{prod_id}/prompts/1")
+    assert res.status_code == 200
+    assert "Copy Semua Format JSON" in res.text
+
+
+def test_mass_schedule_empty_slots_shows_clear_error(client):
+    res = client.post(
+        "/schedules/mass-create",
+        data={"product_ids": ["6"], "post_mode": "schedule", "slots_6": ""},
+        follow_redirects=False,
+    )
+    assert res.status_code == 303
+    assert "Jam%20tayang%20belum%20diisi" in res.headers["location"]
+
+
+def test_web_set_primary_and_update_scene_reference(client, tmp_path, monkeypatch):
+    from db import db_session
+
+    monkeypatch.setattr(config, "IMAGES_DIR", tmp_path / "images")
+    img1 = tmp_path / "src1.jpg"
+    img2 = tmp_path / "src2.jpg"
+    img1.write_bytes(b"ONE")
+    img2.write_bytes(b"TWO")
+
+    prod_id = services.add_manual_product({"name": "Blouse Web"}, [img1, img2])
+    prod = services.get_product(prod_id)
+    f1 = Path(prod["images"][0]["local_path"]).name
+    f2 = Path(prod["images"][1]["local_path"]).name
+
+    res_pri = client.post(
+        f"/products/{prod_id}/images/set-primary",
+        data={"filename": f2},
+        follow_redirects=False,
+    )
+    assert res_pri.status_code == 303
+    assert (config.IMAGES_DIR / str(prod_id) / f1).read_bytes() == b"TWO"
+
+    plan = {
+        "video_title": "Web Ref",
+        "total_duration_sec": 6,
+        "caption_hook": "Hook",
+        "caption": "Cap",
+        "cta": "klik keranjang kuning",
+        "disclosure": "AI",
+        "claims_used": [],
+        "scenes": [{"scene_no": 1, "duration_sec": 6, "visual_type": "product_photo", "reference_image": f1, "flow_prompt": {"subject": "Blouse"}}],
+    }
+    with db_session() as conn:
+        conn.execute(
+            "INSERT INTO video_prompts (product_id, version, style, duration, plan_json, created_at) VALUES (?, 1, 'storytelling', 6, ?, now())",
+            (prod_id, json.dumps(plan)),
+        )
+
+    res_ref = client.post(
+        f"/products/{prod_id}/prompts/1/scenes/1/reference",
+        data={"reference_image": f2},
+        follow_redirects=False,
+    )
+    assert res_ref.status_code == 303
+    pr = services.get_prompt(prod_id, 1)
+    assert pr["plan"]["scenes"][0]["reference_image"] == f2
+
+
+def test_schedule_batch_status_triggers_hx_refresh_when_done(client, monkeypatch):
+    import jobs as jobs_mod
+
+    monkeypatch.setattr(jobs_mod, "get", lambda jid: {"id": jid, "status": "running"})
+    res_run = client.get("/schedules/batch-status/99")
+    assert res_run.status_code == 200
+    assert "HX-Refresh" not in res_run.headers
+
+    monkeypatch.setattr(jobs_mod, "get", lambda jid: {"id": jid, "status": "done"})
+    res_done = client.get("/schedules/batch-status/99")
+    assert res_done.status_code == 200
+    assert res_done.headers.get("HX-Refresh") == "true"
+
+
+def test_reschedule_and_bulk_delete_endpoints(client, tmp_path):
+    from db import db_session
+
+    vid = tmp_path / "final.mp4"
+    vid.write_bytes(b"video")
+    prod_id = services.add_manual_product({"name": "Reschedule Prod"}, [])
+    with db_session() as conn:
+        c1 = conn.execute(
+            """
+            INSERT INTO scheduled_posts (product_id, batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status, result_message, created_at)
+            VALUES (?, 'b1', 1, '2030-01-01 10:00', 'cap1', ?, 'schedule', 'failed', 'err', '2026-12-01T00:00:00')
+            """,
+            (prod_id, str(vid)),
+        )
+        p1 = int(c1.lastrowid)
+        c2 = conn.execute(
+            """
+            INSERT INTO scheduled_posts (product_id, batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status, created_at)
+            VALUES (?, 'b1', 2, '2030-01-01 12:00', 'cap2', ?, 'schedule', 'pending', '2026-12-01T00:00:00')
+            """,
+            (prod_id, str(vid)),
+        )
+        p2 = int(c2.lastrowid)
+
+    res_re = client.post(
+        f"/schedules/{p1}/reschedule",
+        data={"scheduled_time": "2030-01-02T15:30"},
+    )
+    assert res_re.status_code == 200
+    assert "2030-01-02 15:30" in res_re.text
+    updated = services.get_scheduled_post(p1)
+    assert updated["status"] == "pending"
+    assert updated["scheduled_time"] == "2030-01-02 15:30"
+
+    res_del = client.post(
+        "/schedules/bulk-delete",
+        data={"post_ids": [str(p1), str(p2)]},
+        follow_redirects=False,
+    )
+    assert res_del.status_code == 303
+    assert services.get_scheduled_post(p1) is None
+    assert services.get_scheduled_post(p2) is None

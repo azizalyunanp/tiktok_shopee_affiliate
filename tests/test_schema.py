@@ -212,3 +212,16 @@ def test_banned_phrase_in_caption_hook_and_cta(valid_plan):
     valid_plan["cta"] = "Pasti manjur, klik keranjang kuning sekarang!"
     errors2 = validate_plan(valid_plan, available_images=["01.jpg", "02.jpg"], target_duration=24)
     assert any("terlarang" in e.lower() for e in errors2)
+
+
+def test_story_stage_sequence_valid_and_invalid(valid_plan):
+    stages = ["hook", "masalah", "solusi", "cta"]
+    for sc, st in zip(valid_plan["scenes"], stages):
+        sc["story_stage"] = st
+    assert validate_plan(valid_plan, available_images=["01.jpg", "02.jpg"], target_duration=24) == []
+
+    # Urutan terbalik: masalah sebelum hook -> harus ditolak
+    valid_plan["scenes"][0]["story_stage"] = "masalah"
+    valid_plan["scenes"][1]["story_stage"] = "hook"
+    errors = validate_plan(valid_plan, available_images=["01.jpg", "02.jpg"], target_duration=24)
+    assert any("story_stage" in e.lower() for e in errors)

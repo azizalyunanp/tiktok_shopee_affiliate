@@ -3,10 +3,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -77,6 +78,30 @@ def create_video_variation(input_path: Path | str, output_path: Path | str, slot
 
 
 def check_tiktok_login_status(session_path: Path | str | None = None) -> dict[str, Any]:
+    cdp_url = getattr(config, "TIKTOK_CHROME_CDP_URL", "").strip()
+    if cdp_url and session_path is None:
+        import httpx
+
+        try:
+            r = httpx.get(f"{cdp_url.rstrip('/')}/json/version", timeout=2.0)
+            if r.status_code == 200:
+                return {
+                    "logged_in": True,
+                    "session_file": cdp_url,
+                    "cookies_count": 1,
+                    "has_session_id": True,
+                    "message": f"Terhubung ke Chrome aktif ({cdp_url}).",
+                }
+        except Exception:
+            pass
+        return {
+            "logged_in": False,
+            "session_file": cdp_url,
+            "cookies_count": 0,
+            "has_session_id": False,
+            "message": f"Chrome CDP ({cdp_url}) tidak terjangkau. Jalankan Chrome dengan --remote-debugging-port=9222.",
+        }
+
     target = Path(session_path) if session_path else SESSION_FILE
     if not target.exists() or target.stat().st_size < 20:
         return {
@@ -231,6 +256,21 @@ def _dismiss_onboarding(page: Page) -> None:
         except Exception:
             continue
 
+    try:
+        if page.locator(".react-joyride__overlay").count() > 0:
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            joy_btn = page.locator(".react-joyride__tooltip button").last
+            if joy_btn.count() > 0 and joy_btn.is_visible():
+                joy_btn.click()
+                page.wait_for_timeout(400)
+            if page.locator(".react-joyride__overlay").count() > 0:
+                page.evaluate(
+                    "document.querySelectorAll('.react-joyride__overlay, .react-joyride__portal').forEach(e => e.remove())"
+                )
+    except Exception:
+        pass
+
 
 def _set_caption(page: Page, caption: str) -> None:
     """Isi caption ke editor Draft.js TikTok Studio."""
@@ -252,89 +292,132 @@ def _set_caption(page: Page, caption: str) -> None:
     page.wait_for_timeout(500)
 
 
-def _link_showcase_product(page: Page, tiktok_product_id: str, link_title: str | None = None) -> bool:
-    """
-    Tautkan produk Showcase (keranjang kuning) lewat Product ID.
-    Alur terverifikasi: kartu "Tambah tautan" -> tombol "Tambah" -> modal
-    "Tambah tautan" (Jenis tautan: Produk) -> "Berikutnya" -> modal
-    "Tambah tautan produk" (tab "Produk etalase") -> pilih produk -> Berikutnya.
-    """
-    logger.info("Menautkan Showcase Product ID: %s", tiktok_product_id)
-    try:
-        add_btn = page.locator('button:text-is("Tambah")').last
-        add_btn.wait_for(state="visible", timeout=15000)
-        add_btn.click()
-        page.wait_for_timeout(2500)
+def _build_showcase_search_query(tiktok_product_id: str | None, search_query: str | None) -> str:
+    from urllib.parse import unquote_plus
 
-        # Modal 1: pilih jenis tautan (Produk sudah default) -> Berikutnya
-        next_btn = page.locator('button:has-text("Berikutnya"), button:has-text("Next")').first
+    pid = (tiktok_product_id or "").strip()
+    if pid:
+        return pid
+    decoded = unquote_plus((search_query or "").strip())
+    raw = re.sub(r"[^0-9A-Za-zÀ-ÿ\s&\-]", " ", decoded)
+    words = [w for w in raw.split() if w]
+    if not words:
+        return ""
+    return " ".join(words[:5])[:45].strip()
+
+
+def _link_showcase_product(
+    page: Page,
+    tiktok_product_id: str | None = None,
+    link_title: str | None = None,
+    search_query: str | None = None,
+) -> bool:
+    """
+    Tautkan produk Showcase (keranjang kuning) lewat Product ID atau auto-search nama produk.
+    Alur terverifikasi (ID & EN): kartu "Tambah tautan"/"Add link" -> "Tambah"/"Add" ->
+    modal 1 ("Berikutnya"/"Next") -> modal "Tambah tautan produk"/"Add product links" ->
+    cari produk -> klik .TUXRadioStandalone -> "Berikutnya"/"Next" ->
+    modal 2 (opsional isi judul <=30 char) -> "Tambah"/"Add".
+    """
+    query = _build_showcase_search_query(tiktok_product_id, search_query)
+    if not query:
+        logger.warning("Tidak ada Product ID maupun nama produk untuk ditautkan ke Showcase.")
+        return False
+
+    logger.info("Menautkan Showcase produk (query=%r)", query)
+    try:
+        _dismiss_onboarding(page)
+        add_btn = page.get_by_role("button", name=re.compile(r"^(Tambah|Add)$")).last
+        add_btn.wait_for(state="visible", timeout=15000)
+        add_btn.scroll_into_view_if_needed()
+        add_btn.click()
+        page.wait_for_timeout(2000)
+
+        # Modal 1: pilih jenis tautan (Produk sudah default) -> Berikutnya / Next
+        next_btn = page.get_by_role("button", name=re.compile(r"^(Berikutnya|Next)$")).first
         next_btn.wait_for(state="visible", timeout=10000)
         next_btn.click()
-        page.wait_for_timeout(3500)
+        page.wait_for_timeout(3000)
 
         modal = page.locator(".TUXModal-overlay").last
         modal.wait_for(state="visible", timeout=10000)
-
         body_text = modal.inner_text()
 
         if "Tidak ada produk" in body_text or "No products" in body_text:
             logger.warning("Etalase TikTok kosong — produk tidak bisa ditautkan otomatis.")
-            close_btn = modal.locator('button:has-text("Batal"), button:has-text("Cancel")').first
+            close_btn = modal.get_by_role("button", name=re.compile(r"^(Batal|Cancel)$")).last
             if close_btn.count():
                 close_btn.click()
             return False
 
-        # Input pencarian produk (muncul bila etalase berisi produk)
+        # Input pencarian produk (ID atau nama produk)
         search = modal.locator(
             'input[placeholder*="Cari"], input[placeholder*="Search"], input[type="search"], input[type="text"]'
         ).first
         if search.count():
             search.click()
             page.keyboard.press("Control+A")
-            search.fill(tiktok_product_id)
+            search.fill(query)
+            search.press("Enter")
             page.wait_for_timeout(2500)
 
-        # Pilih baris produk yang cocok
-        row = modal.locator(
-            f'tr:has-text("{tiktok_product_id}"), [class*="row"]:has-text("{tiktok_product_id}")'
-        ).first
+        # Pilih baris produk yang cocok (prioritas Product ID, lalu query kata, lalu baris pertama)
+        row = modal.locator(f'tr:has-text("{query}")').first
         if not row.count():
-            row = modal.locator('tr, [class*="ProductItem"], [class*="product-item"]').first
+            row = modal.locator("tr:has(input[type='radio']), [class*='ProductItem'], [class*='product-item']").first
 
         if not row.count():
-            logger.warning("Produk %s tidak ditemukan di etalase.", tiktok_product_id)
-            close_btn = modal.locator('button:has-text("Batal")').first
+            logger.warning("Produk %r tidak ditemukan di etalase.", query)
+            close_btn = modal.get_by_role("button", name=re.compile(r"^(Batal|Cancel)$")).last
             if close_btn.count():
                 close_btn.click()
             return False
 
-        # Klik checkbox/radio atau baris produk
-        picker = row.locator('input[type="checkbox"], input[type="radio"]').first
-        if picker.count():
-            picker.check(force=True)
+        # Klik wrapper .TUXRadioStandalone agar React onChange aktif dan tombol Next menyala
+        radio_wrap = row.locator(".TUXRadioStandalone").first
+        if radio_wrap.count():
+            radio_wrap.click()
         else:
-            row.click()
-        page.wait_for_timeout(1200)
+            picker = row.locator('input[type="radio"], input[type="checkbox"]').first
+            if picker.count():
+                picker.click(force=True)
+            else:
+                row.click()
+        page.wait_for_timeout(800)
 
-        # Judul link (maks 30 karakter) bila diminta
-        if link_title:
-            title_input = modal.locator('input[maxlength]').first
-            if title_input.count():
-                try:
-                    title_input.fill(link_title.strip()[:30])
-                    page.wait_for_timeout(400)
-                except Exception:
-                    pass
+        next_step = modal.get_by_role("button", name=re.compile(r"^(Berikutnya|Next)$")).last
+        if next_step.count() and not next_step.is_disabled():
+            next_step.click()
+            page.wait_for_timeout(2000)
+        else:
+            logger.warning("Tombol Next/Berikutnya masih nonaktif setelah memilih baris produk.")
+            close_btn = modal.get_by_role("button", name=re.compile(r"^(Batal|Cancel)$")).last
+            if close_btn.count():
+                close_btn.click()
+            return False
 
-        confirm = modal.locator(
-            'button:has-text("Berikutnya"), button:has-text("Tambah"), button:has-text("Konfirmasi"), '
-            'button:has-text("Selesai"), button:has-text("Next"), button:has-text("Add")'
+        # Modal Step 2: konfirmasi judul tautan (maks 30 char) & klik Tambah / Add
+        modal2 = page.locator(".TUXModal-overlay").last
+        effective_title = re.sub(r"[^0-9A-Za-zÀ-ÿ\s&\-\.,!]", " ", (link_title or "").strip())
+        effective_title = " ".join(effective_title.split())[:30].strip() or "Klik keranjang kuning"
+        title_input = modal2.locator('input[type="text"], input:not([type])').first
+        if title_input.count():
+            try:
+                title_input.click()
+                page.keyboard.press("Control+A")
+                title_input.fill(effective_title)
+                page.wait_for_timeout(400)
+            except Exception:
+                pass
+
+        confirm = modal2.get_by_role(
+            "button", name=re.compile(r"^(Tambah|Add|Konfirmasi|Selesai|Confirm)$")
         ).last
         if confirm.count():
             confirm.click()
-            page.wait_for_timeout(2500)
+            page.wait_for_timeout(2000)
 
-        logger.info("Produk Showcase %s ditautkan.", tiktok_product_id)
+        logger.info("Produk Showcase (%r) berhasil ditautkan.", query)
         return True
     except Exception as e:
         logger.warning("Gagal menautkan Showcase product: %s", e)
@@ -342,14 +425,14 @@ def _link_showcase_product(page: Page, tiktok_product_id: str, link_title: str |
 
 
 def _pick_when_to_post(page: Page, mode: str) -> None:
-    """Pilih radio 'Sekarang' / 'Jadwalkan' (input tersembunyi, harus klik label)."""
-    label_text = "Jadwalkan" if mode == "schedule" else "Sekarang"
+    """Pilih radio 'Sekarang'/'Now' atau 'Jadwalkan'/'Schedule' (input tersembunyi, harus klik label)."""
+    label_regex = r"(Jadwalkan|Schedule)" if mode == "schedule" else r"(Sekarang|Now)"
     value = "schedule" if mode == "schedule" else "post_now"
     radio = page.locator(f'input[name="postSchedule"][value="{value}"]').first
     if radio.count() and radio.is_checked():
         return
 
-    lab = page.locator(f'label:has-text("{label_text}")').first
+    lab = page.locator("label").filter(has_text=re.compile(label_regex, re.I)).first
     if lab.count():
         lab.click()
         page.wait_for_timeout(1500)
@@ -362,6 +445,18 @@ MONTHS_ID = [
     "Januari", "Februari", "Maret", "April", "Mei", "Juni",
     "Juli", "Agustus", "September", "Oktober", "November", "Desember",
 ]
+MONTHS_EN = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+]
+
+
+def _month_number(month_text: str) -> int:
+    clean = month_text.strip().lower()
+    for idx, (m_id, m_en) in enumerate(zip(MONTHS_ID, MONTHS_EN), start=1):
+        if clean in (m_id.lower(), m_en.lower(), m_en[:3].lower()):
+            return idx
+    raise ValueError(f"Nama bulan tidak dikenal: {month_text!r}")
 
 
 def _fill_schedule_date(page: Page, dt: datetime) -> None:
@@ -374,10 +469,11 @@ def _fill_schedule_date(page: Page, dt: datetime) -> None:
     for _ in range(14):
         month = picker.locator(".month-title").first.inner_text().strip()
         year = picker.locator(".year-title").first.inner_text().strip()
-        if month == MONTHS_ID[dt.month - 1] and year == str(dt.year):
+        cur_month_num = _month_number(month)
+        if cur_month_num == dt.month and year == str(dt.year):
             break
         arrows = picker.locator(".month-header-wrapper .arrow")
-        forward = (dt.year, dt.month) > (int(year), MONTHS_ID.index(month) + 1)
+        forward = (dt.year, dt.month) > (int(year), cur_month_num)
         arrows.nth(arrows.count() - 1 if forward else 0).click()
         page.wait_for_timeout(500)
 
@@ -394,7 +490,7 @@ def _fill_schedule_date(page: Page, dt: datetime) -> None:
 
 
 def _fill_schedule_time(page: Page, dt: datetime) -> None:
-    """Buka time picker TikTok, klik jam lalu menit."""
+    """Buka time picker TikTok, klik jam lalu menit (kelipatan 5)."""
     picker = page.locator(".scheduled-picker").first
     picker.locator("input.TUXTextInputCore-input").nth(0).click()
     page.wait_for_timeout(800)
@@ -405,12 +501,32 @@ def _fill_schedule_time(page: Page, dt: datetime) -> None:
             continue
         items = lists.nth(idx).locator(".tiktok-timepicker-option-item")
         for j in range(items.count()):
-            if items.nth(j).inner_text().strip() == target:
-                items.nth(j).click()
+            item = items.nth(j)
+            if item.inner_text().strip() == target:
+                item.scroll_into_view_if_needed()
+                item.click()
                 page.wait_for_timeout(400)
                 break
     page.keyboard.press("Escape")
-    page.wait_for_timeout(400)
+    page.wait_for_timeout(300)
+    # Klik luar picker bila dropdown masih terbuka
+    try:
+        if lists.first.is_visible():
+            page.locator("body").click(position={"x": 10, "y": 10})
+            page.wait_for_timeout(300)
+    except Exception:
+        pass
+
+
+def _normalize_schedule_dt(dt: datetime, now: datetime | None = None) -> datetime:
+    """Pastikan jadwal minimal +20 menit dari sekarang dan menit dibulatkan ke kelipatan 5."""
+    ref = now or datetime.now()
+    min_dt = ref + timedelta(minutes=20)
+    target = dt if dt >= min_dt else min_dt
+    rem = target.minute % 5
+    if rem:
+        target = target + timedelta(minutes=(5 - rem))
+    return target.replace(second=0, microsecond=0)
 
 
 def _set_schedule_time(page: Page, scheduled_time: datetime | str) -> None:
@@ -418,6 +534,11 @@ def _set_schedule_time(page: Page, scheduled_time: datetime | str) -> None:
         dt = datetime.strptime(scheduled_time.replace("T", " ")[:16], "%Y-%m-%d %H:%M")
     else:
         dt = scheduled_time
+
+    norm_dt = _normalize_schedule_dt(dt)
+    if norm_dt != dt:
+        logger.info("Menyesuaikan jadwal %s -> %s (min +20 menit & kelipatan 5 menit)", dt, norm_dt)
+    dt = norm_dt
 
     logger.info("Set jadwal TikTok: %s %s", dt.strftime("%Y-%m-%d"), dt.strftime("%H:%M"))
     _pick_when_to_post(page, "schedule")
@@ -461,6 +582,7 @@ def upload_to_tiktok_studio(
     caption: str,
     tiktok_product_id: str | None = None,
     tiktok_link_title: str | None = None,
+    product_name: str | None = None,
     post_mode: str = "schedule",
     scheduled_time: datetime | str | None = None,
     session_path: Path | str | None = None,
@@ -477,27 +599,37 @@ def upload_to_tiktok_studio(
     if not v_path.exists():
         raise UploadError(f"File video tidak ditemukan: {v_path}")
 
+    cdp_url = getattr(config, "TIKTOK_CHROME_CDP_URL", "").strip()
     target_session = Path(session_path) if session_path else SESSION_FILE
-    if not target_session.exists() or target_session.stat().st_size < 20:
+    if not cdp_url and (not target_session.exists() or target_session.stat().st_size < 20):
         raise UploadError("Sesi TikTok belum login. Jalankan login TikTok terlebih dahulu.")
 
     if post_mode == "schedule" and not scheduled_time:
         raise UploadError("Mode schedule butuh waktu tayang.")
 
-    logger.info("Upload TikTok Studio: %s (mode: %s)", v_path.name, post_mode)
+    logger.info("Upload TikTok Studio: %s (mode: %s, cdp: %s)", v_path.name, post_mode, cdp_url or "session_file")
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=headless,
-            args=["--disable-blink-features=AutomationControlled", "--no-sandbox", "--disable-setuid-sandbox"],
-        )
-        context = browser.new_context(
-            storage_state=str(target_session),
-            user_agent=USER_AGENT,
-            locale="id-ID",
-            timezone_id="Asia/Jakarta",
-            viewport={"width": 1366, "height": 900},
-        )
+        if cdp_url:
+            try:
+                browser = p.chromium.connect_over_cdp(cdp_url)
+            except Exception as e:
+                raise UploadError(
+                    f"Gagal konek ke Chrome CDP ({cdp_url}). Pastikan Chrome dibuka dengan --remote-debugging-port=9222. Detail: {e}"
+                ) from e
+            context = browser.contexts[0] if browser.contexts else browser.new_context()
+        else:
+            browser = p.chromium.launch(
+                headless=headless,
+                args=["--disable-blink-features=AutomationControlled", "--no-sandbox", "--disable-setuid-sandbox"],
+            )
+            context = browser.new_context(
+                storage_state=str(target_session),
+                user_agent=USER_AGENT,
+                locale="id-ID",
+                timezone_id="Asia/Jakarta",
+                viewport={"width": 1366, "height": 900},
+            )
         page = context.new_page()
 
         try:
@@ -522,35 +654,92 @@ def upload_to_tiktok_studio(
                 _enable_ai_disclosure(page)
 
             link_ok = False
-            if tiktok_product_id:
-                link_ok = _link_showcase_product(page, tiktok_product_id, tiktok_link_title)
+            wanted_link = bool((tiktok_product_id or "").strip() or (product_name or "").strip())
+            if wanted_link:
+                link_ok = _link_showcase_product(
+                    page,
+                    tiktok_product_id=tiktok_product_id,
+                    link_title=tiktok_link_title,
+                    search_query=product_name,
+                )
 
-            if post_mode == "schedule":
+            effective_mode = post_mode
+            if wanted_link and not link_ok and post_mode in ("schedule", "post"):
+                logger.warning("Produk gagal ditautkan ke Showcase — fallback ke mode draft.")
+                effective_mode = "draft"
+
+            if effective_mode == "schedule":
                 _set_schedule_time(page, scheduled_time)  # type: ignore[arg-type]
-            elif post_mode == "post":
+            elif effective_mode == "post":
                 _pick_when_to_post(page, "post")
 
             submit_labels = {
-                "schedule": ('button:has-text("Jadwal")', "scheduled", "Video dijadwalkan di TikTok Studio."),
-                "post": ('button:has-text("Posting")', "posted", "Video diposting ke TikTok."),
-                "draft": ('button:has-text("Simpan draf")', "draft", "Video disimpan sebagai draf TikTok."),
+                "schedule": ('button:has-text("Jadwal"), button:has-text("Schedule")', "scheduled", "Video dijadwalkan di TikTok Studio."),
+                "post": ('button:has-text("Posting"), button:text-is("Post")', "posted", "Video diposting ke TikTok."),
+                "draft": ('button:has-text("Simpan draf"), button:has-text("Save draft")', "draft", "Video disimpan sebagai draf TikTok."),
             }
-            selector, res_status, res_msg = submit_labels[post_mode]
+            selector, res_status, res_msg = submit_labels[effective_mode]
             submit = page.locator(selector).last
             submit.wait_for(state="visible", timeout=20000)
+            if submit.is_disabled():
+                page.wait_for_timeout(3000)
+            if submit.is_disabled():
+                raise UploadError(
+                    f"Tombol {effective_mode} masih nonaktif di TikTok Studio (cek waktu jadwal min +15 menit atau proses upload video)."
+                )
             submit.click()
-            page.wait_for_timeout(6000)
+            page.wait_for_timeout(2000)
 
-            _save_state(context, target_session)
+            # Tangani modal konfirmasi jika muncul (mis. copyright/content check)
+            confirm_modal_btn = page.locator(
+                '.TUXModal-overlay button:has-text("Continue"), '
+                '.TUXModal-overlay button:has-text("Lanjutkan"), '
+                '.TUXModal-overlay button:has-text("Schedule"), '
+                '.TUXModal-overlay button:has-text("Post now")'
+            ).last
+            if confirm_modal_btn.count() and confirm_modal_btn.is_visible():
+                confirm_modal_btn.click()
+                page.wait_for_timeout(2000)
 
-            if not link_ok and tiktok_product_id:
-                res_msg += " (peringatan: produk Showcase tidak berhasil ditautkan otomatis)"
+            # Verifikasi benar-benar meninggalkan halaman /upload atau muncul konfirmasi sukses
+            confirmed = False
+            for _ in range(15):
+                if "/upload" not in page.url:
+                    confirmed = True
+                    break
+                ok_banner = page.locator(
+                    'text=/scheduled|terjadwal|berhasil|uploaded|Manage your posts|Kelola postingan/i'
+                ).first
+                if ok_banner.count() and ok_banner.is_visible():
+                    confirmed = True
+                    break
+                page.wait_for_timeout(1000)
+
+            if not confirmed:
+                err_hint = ""
+                for err_sel in ('[role="alert"]', '.TUXToast', '[class*="error"]', '[class*="Error"]'):
+                    loc = page.locator(err_sel).first
+                    if loc.count() and loc.is_visible():
+                        txt = loc.inner_text().strip()
+                        if txt:
+                            err_hint = txt[:200]
+                            break
+                raise UploadError(
+                    f"Submit {effective_mode} tidak terkonfirmasi (masih di {page.url}). "
+                    + (f"Pesan TikTok: {err_hint}" if err_hint else "Cek screenshot log untuk detail.")
+                )
+
+            if not cdp_url:
+                _save_state(context, target_session)
+
+            if wanted_link and not link_ok:
+                res_msg += " (peringatan: produk tidak ditemukan/gagal ditautkan di Etalase — disimpan sebagai DRAFT agar tidak tayang tanpa keranjang kuning)"
 
             return {
                 "status": res_status,
                 "message": res_msg,
                 "video": v_path.name,
-                "post_mode": post_mode,
+                "post_mode": effective_mode,
                 "scheduled_time": str(scheduled_time) if scheduled_time else None,
                 "product_linked": link_ok,
             }
@@ -564,4 +753,10 @@ def upload_to_tiktok_studio(
                 pass
             raise UploadError(f"Gagal memproses upload TikTok Studio: {e}") from e
         finally:
-            browser.close()
+            if cdp_url:
+                try:
+                    page.close()
+                except Exception:
+                    pass
+            else:
+                browser.close()

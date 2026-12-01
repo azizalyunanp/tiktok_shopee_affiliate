@@ -140,3 +140,53 @@ def test_export_prompt(test_db_path, tmp_path, monkeypatch):
     assert all_export.exists()
     all_content = json.loads(all_export.read_text(encoding="utf-8"))
     assert len(all_content) == 1
+
+
+def test_set_primary_image_and_update_scene_reference(tmp_path, monkeypatch, test_db_path):
+    from pathlib import Path
+    import config
+
+    monkeypatch.setattr(config, "IMAGES_DIR", tmp_path / "images")
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+
+    img1 = tmp_path / "a.jpg"
+    img2 = tmp_path / "b.jpg"
+    img1.write_bytes(b"IMG_ONE")
+    img2.write_bytes(b"IMG_TWO")
+
+    prod_id = services.add_manual_product(
+        {"name": "Blouse"}, [img1, img2], db_path=test_db_path
+    )
+    prod = services.get_product(prod_id, db_path=test_db_path)
+    f1 = Path(prod["images"][0]["local_path"]).name
+    f2 = Path(prod["images"][1]["local_path"]).name
+
+    services.set_primary_image(prod_id, f2, db_path=test_db_path)
+    assert (config.IMAGES_DIR / str(prod_id) / f1).read_bytes() == b"IMG_TWO"
+    assert (config.IMAGES_DIR / str(prod_id) / f2).read_bytes() == b"IMG_ONE"
+
+    plan = {
+        "video_title": "Test",
+        "total_duration_sec": 6,
+        "caption_hook": "Hook",
+        "caption": "Cap",
+        "cta": "klik keranjang kuning",
+        "disclosure": "AI",
+        "claims_used": [],
+        "scenes": [
+            {"scene_no": 1, "duration_sec": 6, "visual_type": "product_photo", "reference_image": f1, "flow_prompt": {"subject": "Blouse"}}
+        ],
+    }
+    with services.get_connection(test_db_path) as conn:
+        conn.execute(
+            "INSERT INTO video_prompts (product_id, version, style, duration, model, plan_json, created_at) VALUES (?, 1, 'storytelling', 6, 'm', ?, now())",
+            (prod_id, json.dumps(plan)),
+        )
+
+    updated = services.update_scene_reference_image(prod_id, 1, 1, f2, db_path=test_db_path)
+    assert updated["scenes"][0]["reference_image"] == f2
+    assert updated["scenes"][0]["visual_type"] == "product_photo"
+
+    updated_ai = services.update_scene_reference_image(prod_id, 1, 1, None, db_path=test_db_path)
+    assert updated_ai["scenes"][0]["reference_image"] is None
+    assert updated_ai["scenes"][0]["visual_type"] == "ai_clip"

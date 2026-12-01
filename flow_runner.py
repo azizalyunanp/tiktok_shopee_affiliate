@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import textwrap
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -90,6 +91,10 @@ def format_flow_prompt_text(flow_prompt: Any) -> str:
         return str(flow_prompt)
 
     parts: list[str] = []
+    ref_instr = flow_prompt.get("reference_image_instruction")
+    if ref_instr:
+        parts.append(str(ref_instr))
+
     subject = flow_prompt.get("subject")
     if subject:
         parts.append(str(subject))
@@ -116,6 +121,60 @@ def format_flow_prompt_text(flow_prompt: Any) -> str:
 
     parts.append("100% faceless, no human faces visible, clear view of product, no fingers obscuring label, cinematic 9:16 vertical video.")
     return ". ".join(p.rstrip(". ") for p in parts if p)
+
+
+_ELEVENLABS_CREDITS_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+
+
+def estimate_voiceover_credits(plan: dict[str, Any]) -> int:
+    """Hitung estimasi credit ElevenLabs (1 karakter = 1 credit) dari naskah voiceover semua scene."""
+    if not isinstance(plan, dict) or not plan.get("has_voiceover"):
+        return 0
+    total = 0
+    for sc in plan.get("scenes") or []:
+        if isinstance(sc, dict):
+            vo = " ".join(str(sc.get("voiceover") or "").split())
+            total += len(vo)
+    if total == 0 and plan.get("voiceover_full"):
+        total = len(" ".join(str(plan.get("voiceover_full") or "").split()))
+    return total
+
+
+def get_elevenlabs_credits(force_refresh: bool = False) -> dict[str, Any]:
+    """Ambil sisa credit akun ElevenLabs (cache 30 detik agar UI tetap cepat)."""
+    now = time.monotonic()
+    cached = _ELEVENLABS_CREDITS_CACHE.get("data")
+    if not force_refresh and cached is not None and (now - float(_ELEVENLABS_CREDITS_CACHE.get("ts", 0.0))) < 30.0:
+        return cached
+
+    try:
+        api_key = config.get_elevenlabs_api_key()
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+
+    try:
+        resp = httpx.get(
+            "https://api.elevenlabs.io/v1/user/subscription",
+            headers={"xi-api-key": api_key},
+            timeout=10,
+        )
+        if resp.status_code != 200:
+            return {"ok": False, "error": f"HTTP {resp.status_code}"}
+        d = resp.json()
+        used = int(d.get("character_count") or 0)
+        limit = int(d.get("character_limit") or 0)
+        res = {
+            "ok": True,
+            "tier": str(d.get("tier") or "free"),
+            "used": used,
+            "limit": limit,
+            "remaining": max(0, limit - used),
+        }
+        _ELEVENLABS_CREDITS_CACHE["ts"] = now
+        _ELEVENLABS_CREDITS_CACHE["data"] = res
+        return res
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
 
 
 def extract_last_frame(video_path: Path, output_image_path: Path) -> Path:
@@ -174,6 +233,55 @@ def _has_image_magic(path: Path) -> bool:
     )
 
 
+_NECK_DOWN_HINTS = (
+    "neck-down",
+    "neck down",
+    "leher-ke-bawah",
+    "leher ke bawah",
+    "torso-to-knees",
+    "torso to knees",
+    "shoulders down",
+    "shoulders-down",
+    "bahu ke bawah",
+    "from the neck",
+    "dari leher",
+    "below chin",
+    "below the chin",
+    "di bawah dagu",
+)
+
+
+def _needs_neck_down_crop(flow_prompt: Any) -> bool:
+    """Deteksi apakah prompt menginstruksikan framing neck-down (foto referensi bermodel)."""
+    text = format_flow_prompt_text(flow_prompt).lower()
+    return any(hint in text for hint in _NECK_DOWN_HINTS)
+
+
+def _crop_neck_down_image(src_path: Path, product_id: int, top_ratio: float = 0.28) -> Path:
+    """Potong bagian atas (kepala/wajah) lalu sesuaikan rasio ke 9:16 agar Flow tidak outpaint wajah."""
+    cache_dir = config.VIDEOS_DIR / str(product_id) / "_ref_cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    out_path = cache_dir / f"{src_path.stem}_neckdown_916{src_path.suffix}"
+    if out_path.exists() and out_path.stat().st_size > 0:
+        return out_path
+
+    keep_ratio = max(0.4, min(0.95, 1.0 - top_ratio))
+    vf = (
+        f"crop=iw:ih*{keep_ratio:.2f}:0:ih*{top_ratio:.2f},"
+        "crop='min(iw,ih*9/16)':ih:(iw-out_w)/2:0"
+    )
+    cmd = ["ffmpeg", "-y", "-i", str(src_path), "-vf", vf, "-q:v", "2", str(out_path)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        if proc.returncode == 0 and out_path.exists() and out_path.stat().st_size > 0:
+            logger.info("Auto-crop neck-down referensi %s -> %s", src_path.name, out_path.name)
+            return out_path
+        logger.warning("Gagal auto-crop neck-down %s: %s", src_path.name, (proc.stderr or "")[:200])
+    except Exception as e:
+        logger.warning("Error auto-crop neck-down %s: %s", src_path.name, e)
+    return src_path
+
+
 def _resolve_reference_image(product_id: int, ref_img_name: str | None) -> Path | None:
     """Cari file gambar referensi yang valid; jika tidak ada/rusak, fallback ke gambar berikutnya (mis. 02.jpg)."""
     prod_dir = (config.IMAGES_DIR / str(product_id)).resolve()
@@ -228,6 +336,8 @@ def build_scene_args(
     ref_img_path: Path | None = chained_image_path
     if not ref_img_path and vis_type == "product_photo":
         ref_img_path = _resolve_reference_image(product_id, ref_img_name)
+        if ref_img_path and _needs_neck_down_crop(scene.get("flow_prompt", "")):
+            ref_img_path = _crop_neck_down_image(ref_img_path, product_id)
 
     if ref_img_path:
         # Gunakan flow-ingredients-to-video alih-alih flow-frame-to-video
@@ -396,32 +506,44 @@ def _get_media_duration(path: Path) -> float:
 
 
 def attach_voiceover_to_clip(video_path: Path, audio_path: Path, output_path: Path) -> Path:
-    """Ganti audio klip video dengan voiceover (auto-fit tempo max 1.35x jika audio lebih panjang)."""
+    """Ganti audio klip video dengan voiceover tanpa memotong suara (perpanjang frame terakhir bila perlu)."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     vid_dur = _get_media_duration(video_path)
     aud_dur = _get_media_duration(audio_path)
 
     af_parts: list[str] = []
+    extra_pad = 0.0
     if vid_dur > 0 and aud_dur > vid_dur:
-        tempo = min(1.35, max(1.0, aud_dur / vid_dur))
-        af_parts.append(f"atempo={tempo:.3f}")
+        if aud_dur <= vid_dur * 1.20:
+            tempo = max(1.0, aud_dur / vid_dur)
+            af_parts.append(f"atempo={tempo:.3f}")
+        else:
+            af_parts.append("atempo=1.150")
+            extra_pad = max(0.0, (aud_dur / 1.15) - vid_dur + 0.15)
     af_parts.append("apad")
 
-    cmd = [
+    cmd: list[str] = [
         "ffmpeg",
         "-y",
         "-i",
         str(video_path),
         "-i",
         str(audio_path),
+    ]
+    if extra_pad > 0.05:
+        cmd.extend(["-filter:v", f"tpad=stop_mode=clone:stop_duration={extra_pad:.3f}"])
+        v_codec_args = ["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p"]
+    else:
+        v_codec_args = ["-c:v", "copy"]
+
+    cmd.extend([
         "-filter:a",
         ",".join(af_parts),
         "-map",
         "0:v:0",
         "-map",
         "1:a:0",
-        "-c:v",
-        "copy",
+        *v_codec_args,
         "-c:a",
         "aac",
         "-ar",
@@ -430,7 +552,7 @@ def attach_voiceover_to_clip(video_path: Path, audio_path: Path, output_path: Pa
         "128k",
         "-shortest",
         str(output_path),
-    ]
+    ])
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     if proc.returncode == 0 and output_path.exists() and output_path.stat().st_size > 0:
         return output_path
@@ -572,21 +694,34 @@ def render_video_plan_flow(
 
     completed_scene_paths: list[Path] = []
     prev_last_frame: Path | None = None
+    scene1_ref = scenes[0].get("reference_image") if scenes else None
 
     for idx, sc in enumerate(scenes, start=1):
         scene_no = sc.get("scene_no", idx)
-        msg = f"Memproses Scene #{scene_no} (100% konsisten via Last-Frame Anchor)..."
+        sc_ref = sc.get("reference_image")
+        use_explicit_ref = (
+            idx > 1
+            and sc.get("visual_type") == "product_photo"
+            and bool(sc_ref)
+            and sc_ref != scene1_ref
+        )
+        chain_img = None if use_explicit_ref else prev_last_frame
+        msg = (
+            f"Memproses Scene #{scene_no} (pakai foto referensi {sc_ref})..."
+            if use_explicit_ref
+            else f"Memproses Scene #{scene_no} (100% konsisten via Last-Frame Anchor)..."
+        )
         logger.info(msg)
         if progress_cb:
             progress_cb(msg)
 
-        # 1. Bangun argumen untuk scene ini (menggunakan prev_last_frame jika ada)
+        # 1. Bangun argumen untuk scene ini (pakai foto referensi eksplisit bila berbeda dari Scene 1, atau prev_last_frame)
         args = build_scene_args(
             scene=sc,
             product_id=product_id,
             folder_name=folder_name,
             model=model,
-            chained_image_path=prev_last_frame,
+            chained_image_path=chain_img,
         )
 
         # 2. Submit job scene

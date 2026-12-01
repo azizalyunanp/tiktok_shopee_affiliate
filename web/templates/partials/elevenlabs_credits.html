@@ -1,0 +1,23 @@
+{% if credits.ok %}
+  <div style="display:inline-flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:0.78rem; padding:4px 9px; border-radius:6px; background:#f8fafc; border:1px solid var(--border); color:#334155;">
+    <span>🎙️ <strong>Sisa Credit ElevenLabs:</strong> {{ "{:,}".format(credits.remaining) }} / {{ "{:,}".format(credits.limit) }} ({{ credits.tier }})</span>
+    {% if estimated > 0 %}
+      {% if credits.remaining < estimated %}
+        <span class="badge" style="background:#fee2e2; color:#991b1b; font-size:0.72rem;">⚠ Kurang dari estimasi ({{ estimated }} credit)</span>
+      {% else %}
+        <span class="badge" style="background:#dcfce7; color:#166534; font-size:0.72rem;">✓ Cukup</span>
+      {% endif %}
+    {% endif %}
+    <button type="button"
+            class="btn btn-secondary btn-sm"
+            style="padding:1px 6px; font-size:0.72rem;"
+            hx-get="/elevenlabs/credits?estimated={{ estimated }}&refresh=1"
+            hx-target="closest div"
+            hx-swap="outerHTML"
+            title="Perbarui sisa credit ElevenLabs">↻</button>
+  </div>
+{% else %}
+  <span style="font-size:0.75rem; color:var(--text-muted);">
+    🎙️ Sisa Credit ElevenLabs tidak tersedia ({{ credits.error }})
+  </span>
+{% endif %}

@@ -58,15 +58,15 @@
     {% set fp_str = sc.flow_prompt | tojson(indent=2) if sc.flow_prompt is mapping else sc.flow_prompt %}
     {% set _ = all_flow_prompts.append("Scene " ~ sc.scene_no ~ " (" ~ sc.duration_sec ~ "s):\n" ~ fp_str) %}
     {% set scene_copy = {
-      "scene_no": sc.scene_no,
-      "duration_sec": sc.duration_sec,
-      "visual_type": sc.visual_type,
-      "reference_image": sc.reference_image or None,
-      "camera_motion": sc.camera_motion,
-      "on_screen_text": sc.on_screen_text,
-      "voiceover": sc.voiceover,
-      "sound_effects": sc.sound_effects or (sc.flow_prompt.sound_effects if sc.flow_prompt is mapping else None),
-      "flow_prompt": sc.flow_prompt
+      "scene_no": sc.get("scene_no"),
+      "duration_sec": sc.get("duration_sec"),
+      "visual_type": sc.get("visual_type"),
+      "reference_image": sc.get("reference_image") or None,
+      "camera_motion": sc.get("camera_motion") or "",
+      "on_screen_text": sc.get("on_screen_text") or "",
+      "voiceover": sc.get("voiceover") or "",
+      "sound_effects": sc.get("sound_effects") or (sc.flow_prompt.get("sound_effects") if sc.flow_prompt is mapping else None),
+      "flow_prompt": sc.get("flow_prompt")
     } %}
     {% set _ = all_scenes_json.append(scene_copy) %}
   {% endfor %}
@@ -93,6 +93,17 @@
       <span style="font-size:0.8rem; color:var(--text-muted);">Memeriksa koneksi...</span>
     </div>
   </div>
+
+  {% if plan.has_voiceover %}
+    <div style="margin-top:10px; padding:8px 10px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+      <span style="font-size:0.8rem; color:#1e3a8a;">
+        🎙️ <strong>Estimasi Voiceover ElevenLabs:</strong> {{ voiceover_credits_est }} credit (dari total karakter narasi semua scene)
+      </span>
+      <div hx-get="/elevenlabs/credits?estimated={{ voiceover_credits_est }}" hx-trigger="load" hx-swap="innerHTML">
+        <span style="font-size:0.75rem; color:var(--text-muted);">Memuat sisa credit…</span>
+      </div>
+    </div>
+  {% endif %}
 
   <form hx-post="/products/{{ product.id }}/prompts/{{ prompt_rec.version }}/render-flow" hx-target="#flow-job-container" hx-swap="innerHTML" style="margin-top:10px;">
     <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
@@ -152,32 +163,49 @@
 {% for sc in plan.scenes %}
   {% set sc_fp = sc.flow_prompt | tojson(indent=2) if sc.flow_prompt is mapping else sc.flow_prompt %}
   {% set scene_copy = {
-    "scene_no": sc.scene_no,
-    "duration_sec": sc.duration_sec,
-    "visual_type": sc.visual_type,
-    "reference_image": sc.reference_image or None,
-    "camera_motion": sc.camera_motion,
-    "on_screen_text": sc.on_screen_text,
-    "voiceover": sc.voiceover,
-    "flow_prompt": sc.flow_prompt
+    "scene_no": sc.get("scene_no"),
+    "duration_sec": sc.get("duration_sec"),
+    "visual_type": sc.get("visual_type"),
+    "reference_image": sc.get("reference_image") or None,
+    "camera_motion": sc.get("camera_motion") or "",
+    "on_screen_text": sc.get("on_screen_text") or "",
+    "voiceover": sc.get("voiceover") or "",
+    "flow_prompt": sc.get("flow_prompt")
   } %}
   <div class="scene-card">
     <div class="scene-left">
-      <div style="font-weight:700; font-size:0.85rem; margin-bottom:6px;">
-        Scene {{ sc.scene_no }} ({{ sc.duration_sec }}s)
+      <div style="font-weight:700; font-size:0.85rem; margin-bottom:6px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+        <span>Scene {{ sc.scene_no }} ({{ sc.duration_sec }}s)</span>
+        {% if sc.story_stage %}
+          {% set st = sc.story_stage|lower %}
+          <span class="badge" style="font-size:0.68rem; text-transform:uppercase; {% if st == 'hook' %}background:#dbeafe; color:#1e40af;{% elif st == 'masalah' %}background:#fee2e2; color:#991b1b;{% elif st == 'solusi' %}background:#dcfce7; color:#166534;{% else %}background:#fef3c7; color:#92400e;{% endif %}">
+            {{ st }}
+          </span>
+        {% endif %}
       </div>
       {% if sc.visual_type == 'product_photo' and sc.reference_image %}
         <a href="/images/{{ product.id }}/{{ sc.reference_image }}" target="_blank" rel="noopener noreferrer" title="Buka foto referensi HD di tab baru">
           <img src="/images/{{ product.id }}/{{ sc.reference_image }}" class="thumbnail-md" alt="Ref Image" style="cursor:zoom-in;">
         </a>
         <div style="font-size:0.7rem; color:#16a34a; font-weight:600; margin-top:4px;">
-          ✓ Pakai foto asli (tanpa generate)
+          ✓ Pakai foto asli ({{ sc.reference_image }})
         </div>
       {% else %}
         <div class="thumbnail-md" style="display:flex; align-items:center; justify-content:center; text-align:center; font-size:0.75rem; color:var(--text-muted); background:#f1f5f9; padding:8px;">
           AI Clip (Google Flow/Veo)
         </div>
       {% endif %}
+      <form method="post" action="/products/{{ product.id }}/prompts/{{ prompt_rec.version }}/scenes/{{ sc.scene_no }}/reference" style="margin-top:6px;">
+        <select name="reference_image" class="form-control" style="font-size:0.72rem; padding:3px 6px;" onchange="this.form.submit()">
+          <option value="" {% if sc.visual_type != 'product_photo' or not sc.reference_image %}selected{% endif %}>AI Clip (Tanpa Foto)</option>
+          {% for img in product.images %}
+            {% set fname = img.local_path.replace('\\', '/').split('/')[-1] %}
+            <option value="{{ fname }}" {% if sc.visual_type == 'product_photo' and sc.reference_image == fname %}selected{% endif %}>
+              Foto {{ fname }}
+            </option>
+          {% endfor %}
+        </select>
+      </form>
     </div>
 
     <div class="scene-right">

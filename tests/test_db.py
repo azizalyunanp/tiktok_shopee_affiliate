@@ -125,3 +125,18 @@ def test_reset_interrupted_jobs(test_db):
     job = test_db.execute("SELECT * FROM jobs WHERE kind='scrape'").fetchone()
     assert job["status"] == "failed"
     assert "dihentikan saat server mati" in job["message"]
+
+
+def test_migrate_fresh_recreates_empty_tables():
+    import db
+    import migrate_fresh
+
+    with db.db_session() as conn:
+        conn.execute(
+            "INSERT INTO products (source, name, scraped_at) VALUES ('manual', 'Produk Lama', '2026-12-01')"
+        )
+        assert conn.execute("SELECT COUNT(*) AS c FROM products").fetchone()["c"] == 1
+
+    migrate_fresh.migrate_fresh(with_files=False)
+    with db.db_session() as conn:
+        assert conn.execute("SELECT COUNT(*) AS c FROM products").fetchone()["c"] == 0

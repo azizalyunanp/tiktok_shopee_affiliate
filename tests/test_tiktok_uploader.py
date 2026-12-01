@@ -71,13 +71,32 @@ def _make_video(tmp_path, version):
     return f
 
 
-def test_create_schedule_batch_requires_tiktok_id(test_db_path, tmp_path, monkeypatch):
+def test_create_schedule_batch_allows_missing_tiktok_id(test_db_path, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
-    pid = services.add_manual_product({"name": "Tanpa ID"}, [], db_path=test_db_path)
-    # produk id is 1 in fresh db
+    monkeypatch.setattr(
+        tiktok_uploader,
+        "create_video_variation",
+        lambda inp, out, idx: __import__("shutil").copy2(inp, out) or out,
+    )
+    pid = services.add_manual_product({"name": "Setelan Anak Tanpa ID"}, [], db_path=test_db_path)
     _make_video(tmp_path, 1)
-    with pytest.raises(ValidationError):
-        services.create_schedule_batch(product_id=pid, slot_count=2, db_path=test_db_path)
+    res = services.create_schedule_batch(
+        product_id=pid,
+        slot_count=2,
+        start_time="2030-01-01 10:00",
+        db_path=test_db_path,
+    )
+    assert res["slot_count"] == 2
+    posts = services.list_scheduled_posts(product_id=pid, db_path=test_db_path)
+    assert len(posts) == 2
+    assert posts[0]["tiktok_product_id"] is None
+
+
+def test_build_showcase_search_query():
+    assert tiktok_uploader._build_showcase_search_query("1738719561323480416", "Nama Produk") == "1738719561323480416"
+    q = tiktok_uploader._build_showcase_search_query(None, "#1 PARFUM TERLARIS FYNE [ALPHA SERIES] Extrait 100Ml")
+    assert q == "1 PARFUM TERLARIS FYNE ALPHA"
+    assert tiktok_uploader._build_showcase_search_query(None, None) == ""
 
 
 def test_create_schedule_batch_requires_video(test_db_path, tmp_path, monkeypatch):
@@ -141,3 +160,56 @@ def test_execute_scheduled_post_fails_without_session(test_db_path, tmp_path, mo
         services.execute_scheduled_post(posts[0]["id"], db_path=test_db_path)
     updated = services.get_scheduled_post(posts[0]["id"], db_path=test_db_path)
     assert updated["status"] == "failed"
+
+
+def test_check_tiktok_login_status_cdp(monkeypatch):
+    import httpx
+
+    monkeypatch.setattr(config, "TIKTOK_CHROME_CDP_URL", "http://127.0.0.1:9222")
+
+    class FakeResp:
+        status_code = 200
+
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: FakeResp())
+    st_ok = tiktok_uploader.check_tiktok_login_status()
+    assert st_ok["logged_in"] is True
+    assert "9222" in st_ok["message"]
+
+    def raise_err(*a, **kw):
+        raise ConnectionError("refused")
+
+    monkeypatch.setattr(httpx, "get", raise_err)
+    st_fail = tiktok_uploader.check_tiktok_login_status()
+    assert st_fail["logged_in"] is False
+    assert "remote-debugging-port=9222" in st_fail["message"]
+
+
+def test_build_showcase_search_query_strips_plus_and_url_encoding():
+    q = tiktok_uploader._build_showcase_search_query(
+        None,
+        "MOANA+Blouse+Bordir+Rayon+Twill+Atasan+Wanita",
+    )
+    assert "+" not in q
+    assert q == "MOANA Blouse Bordir Rayon Twill"
+
+
+def test_month_number_supports_id_and_en():
+    assert tiktok_uploader._month_number("Desember") == 12
+    assert tiktok_uploader._month_number("December") == 12
+    assert tiktok_uploader._month_number("Januari") == 1
+    assert tiktok_uploader._month_number("January") == 1
+    assert tiktok_uploader._month_number("Agustus") == 8
+    assert tiktok_uploader._month_number("August") == 8
+
+
+def test_normalize_schedule_dt_rounds_to_5min_and_min_20m():
+    from datetime import datetime
+
+    now = datetime(2026, 12, 1, 16, 12)
+    # Past / too close -> bumped to >= 16:32 -> rounded to 16:35
+    res_past = tiktok_uploader._normalize_schedule_dt(datetime(2026, 12, 1, 16, 20), now=now)
+    assert res_past == datetime(2026, 12, 1, 16, 35)
+
+    # Future non-multiple of 5 -> rounded up to 5-min step
+    res_fut = tiktok_uploader._normalize_schedule_dt(datetime(2026, 12, 1, 18, 17), now=now)
+    assert res_fut == datetime(2026, 12, 1, 18, 20)

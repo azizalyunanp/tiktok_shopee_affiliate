@@ -246,3 +246,63 @@ def test_generate_video_plan_without_voiceover(sample_valid_plan):
         assert sc["flow_prompt"]["voiceover"] is None
     assert plan["caption_hook"] == sample_valid_plan["hook"]
     assert "keranjang kuning" in plan["cta"].lower()
+    assert [sc["story_stage"] for sc in plan["scenes"]] == ["hook", "masalah", "solusi", "cta"]
+
+
+def test_recommend_schedule_slots_ai_and_collision_avoidance():
+    prods = [
+        {"id": 1, "name": "Baju Anak Gasba", "price": 55000, "sold": 500, "description": "Setelan anak"},
+        {"id": 2, "name": "Parfum Fyne", "price": 89000, "sold": 1200, "description": "Wangi tahan lama"},
+    ]
+    # Simulasi AI mengembalikan jam yang tabrakan untuk kedua produk
+    ai_json = json.dumps({
+        "summary": "Fokus pagi dan malam WIB.",
+        "recommendations": [
+            {"product_id": 1, "slots": ["2099-12-01 07:30", "2099-12-01 19:30"], "reason": "Ibu aktif pagi & malam"},
+            {"product_id": 2, "slots": ["2099-12-01 07:30", "2099-12-01 19:30"], "reason": "Prime hour"},
+        ],
+    })
+    client = make_mock_client([ai_json])
+    res = generator.recommend_schedule_slots(
+        products=prods,
+        start_date="2099-12-01",
+        slots_per_product=2,
+        min_gap_minutes=60,
+        existing_times=["2099-12-01 07:30"],
+        client=client,
+    )
+    assert res["source"] == "ai"
+    all_slots = [t for r in res["recommendations"] for t in r["slots"]]
+    assert len(all_slots) == 4
+    # Tidak ada slot yang sama dan tidak memakai 07:30 yang sudah terpakai
+    assert "2099-12-01 07:30" not in all_slots
+    assert len(set(all_slots)) == 4
+
+
+def test_recommend_schedule_slots_fallback_when_ai_fails():
+    prods = [{"id": 1, "name": "Kaos Polos", "price": 45000, "sold": 100, "description": "Katun combed"}]
+    bad_client = MagicMock()
+    bad_client.messages.create.side_effect = RuntimeError("API down")
+    res = generator.recommend_schedule_slots(
+        products=prods,
+        start_date="2099-12-05",
+        slots_per_product=2,
+        min_gap_minutes=60,
+        client=bad_client,
+    )
+    assert res["source"] == "fallback"
+    assert len(res["recommendations"]) == 1
+    assert len(res["recommendations"][0]["slots"]) == 2
+
+
+def test_check_ai_model_health_ok_and_error():
+    ok_client = make_mock_client(["OK"])
+    st_ok = generator.check_ai_model_health(client=ok_client)
+    assert st_ok["ok"] is True
+    assert st_ok["reply"] == "OK"
+
+    bad_client = MagicMock()
+    bad_client.messages.create.side_effect = TimeoutError("Request timed out")
+    st_err = generator.check_ai_model_health(client=bad_client)
+    assert st_err["ok"] is False
+    assert "timed out" in st_err["error"]

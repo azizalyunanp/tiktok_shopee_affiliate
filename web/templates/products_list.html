@@ -63,8 +63,11 @@
               -
             {% endif %}
           </td>
-          <td>
+          <td style="white-space:nowrap;">
             <a href="/products/{{ p.id }}" class="btn btn-secondary btn-sm">Detail</a>
+            <form method="post" action="/products/{{ p.id }}/delete" onsubmit="return confirm('Hapus produk ini?');" style="display:inline; margin-left:4px;">
+              <button type="submit" class="btn btn-sm" style="background:#dc2626; border-color:#dc2626; color:#fff;">Hapus</button>
+            </form>
           </td>
         </tr>
         {% else %}

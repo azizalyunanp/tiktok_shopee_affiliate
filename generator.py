@@ -63,6 +63,8 @@ def analyze_product_images(
         client = anthropic.Anthropic(
             api_key=config.get_anthropic_api_key(),
             base_url=config.get_anthropic_base_url(),
+            max_retries=1,
+            timeout=90.0,
         )
 
     content: list[dict[str, Any]] = []
@@ -76,6 +78,7 @@ def analyze_product_images(
             b64_data = base64.b64encode(path_obj.read_bytes()).decode("utf-8")
             ext = path_obj.suffix.lower()
             media_type = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
+            content.append({"type": "text", "text": f"Image filename: {path_obj.name}"})
             content.append({
                 "type": "image",
                 "source": {
@@ -95,12 +98,13 @@ def analyze_product_images(
         "type": "text",
         "text": (
             "Analyze these real product photos strictly for video generation visual consistency. "
-            "Ignore any external promotional banners, marketing badges, or floating shop text outside the bottle. "
-            "Extract in 2-3 concise sentences: "
-            "1) Exact packaging form and cap type (e.g. rectangular thick-glass bottle with cylindrical cap), "
-            "2) Primary body color, gradient and finish (e.g. glossy cobalt-blue to black gradient), "
-            "3) EXACT label text and GEOMETRY/PLACEMENT on the bottle surface: explicitly identify which text is at the TOP (e.g. 'EXTRAIT DE PARFUM SANTAL + NOIR' with exact symbols like '+'), which text is at the BOTTOM (e.g. bold brand 'FYNE'), and which area is clear glass. "
-            "4) Physical proportions. Be strictly factual, no marketing fluff."
+            "Ignore any external promotional banners, store watermarks, or floating marketing badges. "
+            "Extract in 4 concise, factual sentences: "
+            "1) Exact product type and physical components (e.g. for apparel: polo shirt with zipper, collar, short sleeves, cargo shorts; for bottles: rectangular glass bottle with cylindrical cap). "
+            "2) EXACT colors and finish of EVERY part (e.g. crisp white shirt body, white collar, slate-blue chest stripe, black cargo shorts — specify exact shades, never generalize). "
+            "3) EXACT pattern scale/density and EXACT printed text/logo wording, size, color, and placement (e.g. subtle spaced small monogram across shirt, small white 'LITTLE BOSS' text on the right side of the chest band; or label placement on bottle). "
+            "4) If any photo shows the product without a human face (flat-lay/close-up), note it. "
+            "5) End with 'BEST_HERO_IMAGE: <filename>' naming the single cleanest product photo (avoiding size charts, promo text tables, or collage banners). Be strictly factual, no marketing fluff."
         ),
     })
 
@@ -166,6 +170,20 @@ def _normalize_plan(
                 sc["visual_type"] = sc["type"]
             if "camera_motion" not in sc:
                 sc["camera_motion"] = "slow zoom in"
+
+            stage = str(sc.get("story_stage") or "").strip().lower()
+            if stage not in ("hook", "masalah", "solusi", "cta"):
+                total_sc = len(scenes)
+                if idx == 1:
+                    sc["story_stage"] = "hook"
+                elif idx == total_sc:
+                    sc["story_stage"] = "cta"
+                elif idx == 2 and total_sc >= 4:
+                    sc["story_stage"] = "masalah"
+                else:
+                    sc["story_stage"] = "solusi"
+            else:
+                sc["story_stage"] = stage
 
             if not has_voiceover:
                 sc["voiceover"] = None
@@ -241,6 +259,8 @@ def generate_caption_options(
         client = anthropic.Anthropic(
             api_key=config.get_anthropic_api_key(),
             base_url=config.get_anthropic_base_url(),
+            max_retries=1,
+            timeout=90.0,
         )
 
     product_facts = {
@@ -302,7 +322,7 @@ def generate_caption_options(
 def generate_video_plan(
     product: dict[str, Any],
     image_files: list[str],
-    style: str = "santai",
+    style: str = "storytelling",
     duration: int = 24,
     client: anthropic.Anthropic | None = None,
     visual_context: str | None = None,
@@ -312,6 +332,8 @@ def generate_video_plan(
         client = anthropic.Anthropic(
             api_key=config.get_anthropic_api_key(),
             base_url=config.get_anthropic_base_url(),
+            max_retries=1,
+            timeout=90.0,
         )
 
     system_prompt = _get_system_prompt()
@@ -332,7 +354,8 @@ def generate_video_plan(
     if visual_context:
         vision_section = (
             f"DESKRIPSI VISUAL FISIK PRODUK (DARI ANALISIS FOTO ASLI - WAJIB KONSISTEN):\n"
-            f"{visual_context}\n\n"
+            f"{visual_context}\n"
+            "(Jika terdapat BEST_HERO_IMAGE, WAJIB gunakan nama file tersebut sebagai reference_image di Scene 1 agar tidak memakai foto tabel ukuran/banner promo.)\n\n"
         )
 
     if has_voiceover:
@@ -358,6 +381,7 @@ def generate_video_plan(
         f"PARAMETER TARGET:\n"
         f"{audio_target}"
         f"- Ending Video (Scene Terakhir): Wajib ajakan CTA 'klik keranjang kuning' (di on_screen_text dan cta)\n"
+        f"- Struktur Alur Cerita (WAJIB berurutan): Hook Storytelling -> Masalah -> Solusi -> CTA (Scene 1 wajib dibuka dengan Hook Storytelling yang memancing rasa penasaran/situasi relatable tanpa testimoni pribadi palsu; setiap scene wajib menyertakan 'story_stage': 'hook' | 'masalah' | 'solusi' | 'cta' secara berurutan; gunakan minimal 4 scene)\n"
         f"- Caption & Copywriting: Wajib sertakan 'caption_hook' (kalimat pembuka caption yang menarik), 'caption' persuasif, 'hashtags', dan 'cta' klik keranjang kuning\n"
         f"- Gaya narasi: {style}\n"
         f"- Target total durasi: {duration} detik (durasi per scene max 8 detik, sesuaikan jumlah scene antara 2-7 scene agar pas dengan target {duration}s)\n"
@@ -366,8 +390,9 @@ def generate_video_plan(
         f"- Format flow_prompt: Objek JSON per scene untuk Google Flow/Veo\n"
         f"- ATURAN VISUAL ANCHOR & SETTING:\n"
         f"  1. Scene 1 WAJIB 'Pure Product Hero Shot' (tanpa tangan, foto asli sebagai sumber, teks merek dan logo terbaca tajam).\n"
-        f"  2. Setting: Hindari interior mobil. Gunakan latar aesthetic minimalis seperti meja rias kayu/marmer (vanity dresser) dengan pencahayaan warm natural/golden hour.\n"
-        f"  3. Scene UGC / Tangan: Tangan memegang botol HANYA di bagian alas bawah (bottom-base grip) agar bodi dan teks merek tidak tertutup jari sama sekali.\n"
+        f"  2. Setting: Hindari interior mobil. Gunakan latar aesthetic minimalis sesuai kategori produk (meja rias kayu/marmer untuk botol/skincare; untuk pakaian: jika foto referensi berupa flat-lay/gantungan gunakan flat-lay rapi atau hanger kayu — dilarang baju berdiri/melayang melawan gravitasi; jika foto referensi memakai model berwajah, gunakan framing leher-ke-bawah / torso-ke-lutut atau close-up detail kain agar warna, kerah, motif, dan tulisan produk tidak berubah oleh AI).\n"
+        f"  3. Scene UGC / Tangan: Untuk botol, pegang HANYA di bagian alas bawah (bottom-base grip). Untuk pakaian, tangan hanya merapikan/menunjukkan tekstur kain.\n"
+        f"  4. Konsistensi Warna & Detail: flow_prompt.subject WAJIB menyebut secara presisi warna dasar, warna kerah/list, skala motif, serta ukuran & posisi tulisan/logo sesuai foto referensi/Vision agar tidak berubah warna atau terdistorsi.\n"
         f"  4. GEOMETRI LABEL: Jaga posisi vertikal teks persis seperti foto asli (jika teks varian seperti 'SANTAL + NOIR' di atas dan brand seperti 'FYNE' di bawah, jangan dibalik). Pertahankan simbol persis seperti tanda plus '+'.\n\n"
         f"Hasilkan satu objek JSON VideoPlan lengkap sesuai instruksi sistem."
     )
@@ -427,7 +452,7 @@ def generate_video_plan(
 
 def generate_for_product(
     product_id: int,
-    style: str = "santai",
+    style: str = "storytelling",
     duration: int = 24,
     use_vision: bool = False,
     has_voiceover: bool = False,
@@ -491,3 +516,227 @@ def generate_for_product(
             conn.execute("UPDATE products SET status = 'prompted' WHERE id = ?", (product_id,))
 
         return next_version
+
+
+def _parse_dt_flexible(val: str) -> datetime | None:
+    from datetime import datetime
+
+    s = (val or "").strip()
+    if not s:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M"):
+        try:
+            return datetime.strptime(s[:16], fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _resolve_slot_collision(
+    candidate_dt: Any,
+    occupied: list[Any],
+    min_gap_minutes: int,
+    floor_dt: Any,
+) -> Any:
+    from datetime import timedelta
+
+    dt = candidate_dt if candidate_dt >= floor_dt else floor_dt
+    gap = timedelta(minutes=max(15, min_gap_minutes))
+    while any(abs(dt - occ) < gap for occ in occupied):
+        dt += timedelta(minutes=30)
+    # Bulatkan ke kelipatan 5 menit agar rapi
+    if dt.minute % 5 != 0:
+        dt += timedelta(minutes=5 - (dt.minute % 5))
+    return dt
+
+
+def _fallback_schedule_slots(
+    products: list[dict[str, Any]],
+    start_date: str,
+    slots_per_product: int,
+    min_gap_minutes: int,
+    occupied: list[Any],
+    floor_dt: Any,
+) -> dict[str, Any]:
+    from datetime import datetime, timedelta
+
+    try:
+        base_day = datetime.strptime(start_date[:10], "%Y-%m-%d")
+    except ValueError:
+        base_day = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+
+    prime_hours = [(7, 30), (11, 30), (16, 30), (19, 30), (21, 0), (13, 0)]
+    recs: list[dict[str, Any]] = []
+    occ = list(occupied)
+
+    for p_idx, prod in enumerate(products):
+        slots: list[str] = []
+        for s_idx in range(slots_per_product):
+            hour, minute = prime_hours[(p_idx + s_idx) % len(prime_hours)]
+            day_offset = (p_idx * slots_per_product + s_idx) // len(prime_hours)
+            cand = base_day.replace(hour=hour, minute=minute, second=0, microsecond=0) + timedelta(days=day_offset)
+            resolved = _resolve_slot_collision(cand, occ, min_gap_minutes, floor_dt)
+            occ.append(resolved)
+            slots.append(resolved.strftime("%Y-%m-%d %H:%M"))
+
+        recs.append({
+            "product_id": prod["id"],
+            "slots": slots,
+            "reason": "Jam prime trafik audiens Indonesia (pagi/siang/malam WIB) tanpa bentrok.",
+        })
+
+    return {
+        "summary": "Rekomendasi jam tayang prime WIB (pagi, istirahat siang, sore, & malam) dengan jeda aman antar-post.",
+        "recommendations": recs,
+        "source": "fallback",
+    }
+
+
+def recommend_schedule_slots(
+    products: list[dict[str, Any]],
+    start_date: str,
+    slots_per_product: int = 2,
+    min_gap_minutes: int = 60,
+    existing_times: list[str] | None = None,
+    client: anthropic.Anthropic | None = None,
+) -> dict[str, Any]:
+    """Minta AI merekomendasikan jam tayang TikTok terbaik (WIB) per produk tanpa bentrok."""
+    from datetime import datetime, timedelta
+
+    now = datetime.now()
+    floor_dt = (now + timedelta(minutes=25)).replace(second=0, microsecond=0)
+    occupied = [dt for t in (existing_times or []) if (dt := _parse_dt_flexible(t)) is not None]
+
+    if not products:
+        return {"summary": "Tidak ada produk yang dipilih.", "recommendations": [], "source": "empty"}
+
+    product_briefs = [
+        {
+            "product_id": p["id"],
+            "name": p.get("name", ""),
+            "price": p.get("price"),
+            "sold": p.get("sold"),
+            "description": str(p.get("description") or "")[:240],
+        }
+        for p in products
+    ]
+
+    prompt = (
+        "Kamu adalah ahli strategi TikTok Shop Affiliate Indonesia (zona waktu WIB).\n"
+        f"Tanggal mulai jadwal: {start_date}. Waktu saat ini: {now.strftime('%Y-%m-%d %H:%M')}.\n"
+        f"Jumlah slot per produk: {slots_per_product}.\n"
+        f"Jeda minimal antar-post (lintas semua produk): {min_gap_minutes} menit.\n"
+        f"Slot yang sudah terpakai (JANGAN dipakai lagi): {json.dumps(existing_times or [])}\n\n"
+        f"DAFTAR PRODUK:\n{json.dumps(product_briefs, ensure_ascii=False)}\n\n"
+        "Tugas: Tentukan jam tayang paling potensial untuk setiap produk berdasarkan target pembelinya "
+        "(mis. produk ibu/anak kuat pagi 07:00-09:00 & malam 19:00-21:30; fashion/kecantikan kuat siang 11:30-13:30 & malam 19:30-22:00; elektronik/hobi kuat sore 16:30-18:00 & malam).\n"
+        "Semua jam wajib >= waktu saat ini + 25 menit, menit kelipatan 5 (00/05/10/.../55), format 'YYYY-MM-DD HH:MM', dan antar slot berjarak minimal sesuai jeda.\n"
+        "Balas HANYA JSON valid tanpa markdown fence:\n"
+        "{\n"
+        '  "summary": "Ringkasan strategi jadwal 1-2 kalimat",\n'
+        '  "recommendations": [\n'
+        '    {"product_id": 1, "slots": ["2026-12-01 07:30", "2026-12-01 19:45"], "reason": "Alasan singkat maks 12 kata"}\n'
+        "  ]\n"
+        "}"
+    )
+
+    try:
+        if client is None:
+            client = anthropic.Anthropic(
+                api_key=config.get_anthropic_api_key(),
+                base_url=config.get_anthropic_base_url(),
+                max_retries=1,
+                timeout=45.0,
+            )
+        msg = client.messages.create(
+            model=config.CLAUDE_MODEL,
+            max_tokens=1500,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        data = _extract_json(_extract_response_text(msg))
+        raw_recs = data.get("recommendations", []) if isinstance(data, dict) else []
+        by_pid = {int(r["product_id"]): r for r in raw_recs if isinstance(r, dict) and r.get("product_id") is not None}
+
+        occ = list(occupied)
+        final_recs: list[dict[str, Any]] = []
+        for p in products:
+            pid = int(p["id"])
+            rec = by_pid.get(pid, {})
+            raw_slots = rec.get("slots") if isinstance(rec.get("slots"), list) else []
+            resolved_slots: list[str] = []
+            for s_idx in range(slots_per_product):
+                cand = _parse_dt_flexible(str(raw_slots[s_idx])) if s_idx < len(raw_slots) else None
+                if cand is None:
+                    cand = floor_dt + timedelta(hours=(len(occ) + 1))
+                res_dt = _resolve_slot_collision(cand, occ, min_gap_minutes, floor_dt)
+                occ.append(res_dt)
+                resolved_slots.append(res_dt.strftime("%Y-%m-%d %H:%M"))
+
+            final_recs.append({
+                "product_id": pid,
+                "slots": resolved_slots,
+                "reason": str(rec.get("reason") or "Jam optimal berdasarkan karakter produk & audiens WIB."),
+            })
+
+        return {
+            "summary": str(data.get("summary") or "Rekomendasi jam tayang AI (WIB) siap digunakan."),
+            "recommendations": final_recs,
+            "source": "ai",
+        }
+    except Exception as e:
+        logger.warning("Gagal rekomendasi jadwal via AI, pakai fallback prime WIB: %s", e)
+        return _fallback_schedule_slots(
+            products=products,
+            start_date=start_date,
+            slots_per_product=slots_per_product,
+            min_gap_minutes=min_gap_minutes,
+            occupied=occupied,
+            floor_dt=floor_dt,
+        )
+
+
+def check_ai_model_health(
+    timeout_seconds: float = 12.0,
+    client: anthropic.Anthropic | None = None,
+) -> dict[str, Any]:
+    """Cek cepat koneksi & respons model AI (tanpa retry panjang agar cepat tahu jika timeout/error)."""
+    import time
+
+    t0 = time.monotonic()
+    model_name = config.CLAUDE_MODEL
+    try:
+        if client is None:
+            client = anthropic.Anthropic(
+                api_key=config.get_anthropic_api_key(),
+                base_url=config.get_anthropic_base_url(),
+                max_retries=0,
+            )
+        resp = client.messages.create(
+            model=model_name,
+            max_tokens=16,
+            messages=[{"role": "user", "content": "Balas: OK"}],
+            timeout=timeout_seconds,
+        )
+        latency_ms = int((time.monotonic() - t0) * 1000)
+        text = _extract_response_text(resp).strip()
+        if not text:
+            return {
+                "ok": False,
+                "model": model_name,
+                "latency_ms": latency_ms,
+                "error": "Model merespons kosong (content=None).",
+            }
+        return {
+            "ok": True,
+            "model": model_name,
+            "latency_ms": latency_ms,
+            "reply": text[:40],
+        }
+    except Exception as e:
+        latency_ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "ok": False,
+            "model": model_name,
+            "latency_ms": latency_ms,
+            "error": str(e)[:220],
+        }

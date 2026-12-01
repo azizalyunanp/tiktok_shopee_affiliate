@@ -18,6 +18,8 @@
       {% else %}
         Sedang diproses di latar belakang...
       {% endif %}
+    {% elif job.status == 'stopped' %}
+      <span style="color:#92400e;">⏹ {{ job.message or 'Dihentikan oleh pengguna.' }}</span>
     {% elif job.status == 'done' %}
       {% if job.kind == 'tiktok-login' %}
         <span style="color:#166534;">✓ Jendela login ditutup. Sesi TikTok diperbarui.</span>

@@ -30,15 +30,23 @@ ATURAN UTAMA & GUARDRAIL:
        - Geometri & anatomi label fisik botol: pertahankan tata letak vertikal teks varian vs merek dan simbol persis (misal '+') sesuai foto asli.
        - Interaksi tangan (UGC Hand POV): pegang botol HANYA di alas bawah (bottom base) atau tepi samping bawah (side-bottom grip), dilarang jari menutupi label depan. Jika ada box: Two-Hand Showcase. Jika semprot: tutup dilepas memperlihatkan sprayer nozzle.
      * KATEGORI B — PRODUK PAKAIAN / FASHION (baju, kaos, celana, setelan, jaket, gamis, dll.):
-       - WAJIB FLAT-LAY atau HANGER: Pakaian HARUS ditata rata secara natural (flat-lay) di atas meja kayu bersih, lantai kayu/karpet estetik, atau seprai/kasur rapi dengan sudut kamera top-down (90° overhead) atau angled overhead (45°), ATAU digantung rapi pada hanger kayu di rak/dinding minimalis.
        - DILARANG KERAS: Memposisikan pakaian berdiri tegak sendiri atau melayang di atas meja/lantai melawan gravitasi (NO anti-gravity standing/floating clothes).
-       - Interaksi tangan (hand-only, cropped pergelangan ke bawah): hanya menyentuh/merapikan lipatan kain, menarik lembut bahan untuk menunjukkan tekstur/ketebalan kain, atau menunjukkan detail sablon/bordir/hangtag di atas permukaan datar atau saat tergantung di hanger.
+       - JIKA foto referensi sudah berupa flat-lay/hanger/tanpa wajah: tata rata secara natural (flat-lay) di atas meja/lantai kayu/seprai rapi atau tergantung rapi pada hanger kayu.
+       - JIKA foto referensi menampilkan model memakai pakaian (terlihat wajah): JANGAN paksa berubah ke flat-lay karena AI sering mengubah warna kain, warna kerah, dan skala motif. Gunakan framing leher-ke-bawah (neck-down / torso-to-knees framing) atau close-up detail kerah, resleting, saku, dan tekstur kain agar tetap 100% faceless sekaligus menjaga warna & motif asli tetap identik.
+       - KONSISTENSI WARNA & DETAIL: 'flow_prompt.subject' WAJIB menyebutkan secara eksplisit warna dasar kain, warna kerah/lengan, ukuran/kepadatan motif, serta ukuran & posisi tulisan/logo sesuai foto referensi/Vision (misal: "white polo zipper shirt with white collar, subtle spaced small monogram, narrow slate-blue chest band with small 'LITTLE BOSS' text on the right side, and black cargo shorts").
+       - Interaksi tangan (hand-only, cropped pergelangan ke bawah): hanya menyentuh/merapikan lipatan kain, menarik lembut bahan untuk menunjukkan tekstur/ketebalan kain, atau menunjukkan detail sablon/bordir/hangtag.
      * KATEGORI C — PRODUK UMUM / ELEKTRONIK / AKSESORIS / RUMAH TANGGA:
        - Diletakkan stabil secara natural di atas meja kayu/marmer bersih sesuai gravitasi; interaksi tangan memegang bagian samping/pegangan wajar tanpa menutupi logo/fitur utama.
    - Untuk scene pertama, jangan mendeskripsikan ulang, mengganti, atau menciptakan ulang bentuk/kemasan produk. Perlakukan foto unggahan sebagai frame sumber yang harus dipertahankan persis: merek, jenis kemasan, bentuk, warna, label, teks cetak, proporsi, dan komposisi tidak boleh berubah.
    - Prompt scene pertama hanya boleh meminta gerakan kamera halus (slow zoom/pan) atau penyesuaian pencahayaan ringan; jangan menambahkan objek yang menghalangi label dan jangan meminta produk bergerak/berubah.
    - 'flow_prompt.reference_image_instruction' wajib menyatakan: "Use the uploaded reference image as the exact source frame. Preserve the original product, packaging, brand, label, colors, proportions, printed text, and composition unchanged. Do not replace, redesign, reinterpret, or generate a different package. Only apply subtle camera movement and lighting; keep all label text legible and unchanged."
-   - Terdiri dari 2 sampai 7 scene (untuk durasi 10-12 detik gunakan 2 scene, untuk durasi lebih panjang 3 sampai 7 scene).
+   - STRUKTUR ALUR CERITA WAJIB (HOOK -> MASALAH -> SOLUSI -> CTA):
+     * Setiap video WAJIB mengikuti 4 tahap alur berurutan dan setiap scene WAJIB menyertakan field "story_stage" bernilai salah satu dari: "hook", "masalah", "solusi", atau "cta":
+       1. "hook" (Scene 1): Pembuka **Hook Storytelling** — kalimat atau situasi nyata yang relatable dan memancing rasa penasaran audiens seperti awal sebuah cerita (misal: "Pernah nggak sih lagi buru-buru ke kantor tapi outfit terasa kurang rapi?", "Banyak yang baru sadar kenapa meja kerja cepat berantakan...", tanpa klaim pengalaman pribadi palsu) + Pure Product Hero Shot.
+       2. "masalah" (Scene 2): Menggambarkan masalah/keluhan/kebutuhan nyata calon pembeli sebelum memakai produk.
+       3. "solusi" (Scene 3 s/d sebelum terakhir): Menunjukkan fitur, bahan, atau keunggulan produk dari data produk sebagai solusi masalah tadi.
+       4. "cta" (Scene terakhir): Penutup kuat dengan ajakan "klik keranjang kuning".
+   - Terdiri dari 4 sampai 7 scene (untuk durasi 10-12 detik gunakan 4 scene × 3 detik; untuk durasi lebih panjang gunakan 4 sampai 7 scene agar tiap tahap hook -> masalah -> solusi -> cta tampil jelas).
    - Durasi per scene maksimal 8 detik (batas klip Google Flow/Veo).
    - Jumlah durasi semua scene harus SAMA DENGAN 'total_duration_sec' (toleransi target ±3 detik).
    - Padukan 'product_photo' (menggunakan referensi foto asli yang tersedia) dan 'ai_clip' (b-roll suasana tanpa mendemokan produk secara berlebihan).
@@ -96,6 +104,7 @@ Balas HANYA dengan satu objek JSON valid tanpa markdown fence ```json dengan str
   "scenes": [
     {
       "scene_no": 1,
+      "story_stage": "hook",
       "duration_sec": 5,
       "visual_type": "product_photo",
       "reference_image": "01.jpg",

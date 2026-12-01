@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+
+{% block title %}Cek Kesehatan Model AI{% endblock %}
+
+{% block content %}
+<div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+  <div>
+    <h2>🤖 Cek Kesehatan Model AI</h2>
+    <p style="font-size:0.875rem; color:var(--text-muted);">
+      Uji koneksi &amp; waktu respons model AI aktif (tanpa retry panjang) untuk mendeteksi timeout, error 401/404/503, atau respons kosong.
+    </p>
+  </div>
+  <div style="display:flex; align-items:center; gap:8px;">
+    <button type="button"
+            class="btn btn-sm"
+            hx-get="/ai/status"
+            hx-target="#ai-health-result"
+            hx-swap="innerHTML"
+            hx-indicator="#ai-health-busy">
+      🔍 Tes Koneksi Sekarang
+    </button>
+    <span id="ai-health-busy" class="htmx-indicator" style="font-size:0.8rem; color:var(--text-muted);">mengecek…</span>
+  </div>
+</div>
+
+<div class="card">
+  <h3 style="margin-bottom:10px;">Konfigurasi Aktif</h3>
+  <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px; font-size:0.875rem;">
+    <div>
+      <div style="color:var(--text-muted); font-size:0.78rem;">Model (<code>CLAUDE_MODEL</code>)</div>
+      <div><code>{{ model_name }}</code></div>
+    </div>
+    <div>
+      <div style="color:var(--text-muted); font-size:0.78rem;">Endpoint (<code>ANTHROPIC_BASE_URL</code>)</div>
+      <div><code>{{ base_url }}</code></div>
+    </div>
+  </div>
+
+  <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--border);">
+    <div style="font-size:0.8rem; color:var(--text-muted); margin-bottom:8px;">Hasil Pengecekan:</div>
+    <div id="ai-health-result"
+         hx-get="/ai/status"
+         hx-trigger="load"
+         hx-swap="innerHTML">
+      <span style="font-size:0.85rem; color:var(--text-muted);">Menghubungi model AI…</span>
+    </div>
+  </div>
+</div>
+{% endblock %}

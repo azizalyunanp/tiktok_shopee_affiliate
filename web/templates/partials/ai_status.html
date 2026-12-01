@@ -1,0 +1,9 @@
+{% if status.ok %}
+  <div style="display:inline-flex; align-items:center; gap:8px; padding:5px 10px; border-radius:6px; background:#dcfce7; border:1px solid #bbf7d0; color:#166534; font-size:0.78rem;">
+    <span>✓ <strong>{{ status.model }}</strong> aktif ({{ status.latency_ms }} ms)</span>
+  </div>
+{% else %}
+  <div style="padding:7px 10px; border-radius:6px; background:#fef2f2; border:1px solid #fecaca; color:#991b1b; font-size:0.78rem;">
+    ⚠ <strong>{{ status.model }}</strong> bermasalah ({{ status.latency_ms }} ms): <code>{{ status.error }}</code>
+  </div>
+{% endif %}

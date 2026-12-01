@@ -250,3 +250,136 @@ def test_merge_scene_videos_attaches_voiceover_when_key_set(tmp_path, monkeypatc
 
     flow_runner.merge_scene_videos([s1], out, scene_voiceovers=["Cek keranjang kuning sekarang!"])
     assert out.read_bytes() == b"with_vo"
+
+
+def test_estimate_voiceover_credits_and_get_credits(monkeypatch):
+    plan_off = {"has_voiceover": False, "scenes": [{"voiceover": "Halo dunia"}]}
+    assert flow_runner.estimate_voiceover_credits(plan_off) == 0
+
+    plan_on = {
+        "has_voiceover": True,
+        "scenes": [
+            {"voiceover": "Halo   kak!"},  # 9 chars setelah normalisasi spasi
+            {"voiceover": "Cek keranjang kuning."},  # 21 chars
+        ],
+    }
+    assert flow_runner.estimate_voiceover_credits(plan_on) == 30
+
+    flow_runner._ELEVENLABS_CREDITS_CACHE["ts"] = 0.0
+    flow_runner._ELEVENLABS_CREDITS_CACHE["data"] = None
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk_test_123")
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {"tier": "free", "character_count": 5227, "character_limit": 10000}
+
+    monkeypatch.setattr(flow_runner.httpx, "get", lambda *a, **kw: FakeResp())
+    info = flow_runner.get_elevenlabs_credits(force_refresh=True)
+    assert info["ok"] is True
+    assert info["remaining"] == 4773
+    assert info["limit"] == 10000
+
+
+def test_format_flow_prompt_text_includes_reference_instruction():
+    txt = flow_runner.format_flow_prompt_text({
+        "reference_image_instruction": "Preserve exact white polo shirt and white collar.",
+        "subject": "White polo zipper shirt with slate-blue chest band and black cargo shorts.",
+        "camera": "Slow zoom in",
+    })
+    assert txt.startswith("Preserve exact white polo shirt and white collar.")
+    assert "White polo zipper shirt" in txt
+
+
+def test_neck_down_crop_triggers_only_when_needed(tmp_path, monkeypatch):
+    import subprocess
+    from pathlib import Path
+    import config
+
+    monkeypatch.setattr(config, "IMAGES_DIR", tmp_path / "images")
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+
+    img_dir = config.IMAGES_DIR / "7"
+    img_dir.mkdir(parents=True)
+    orig = img_dir / "01.jpg"
+    orig.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 50)
+
+    assert flow_runner._needs_neck_down_crop({"camera": "Neck-down framing on burgundy blouse"}) is True
+    assert flow_runner._needs_neck_down_crop({"subject": "Skincare bottle on marble vanity"}) is False
+
+    # Flat-lay / bottle: pakai gambar asli tanpa crop
+    args_bottle = flow_runner.build_scene_args(
+        scene={
+            "scene_no": 1,
+            "duration_sec": 6,
+            "visual_type": "product_photo",
+            "reference_image": "01.jpg",
+            "flow_prompt": {"subject": "Skincare bottle on marble vanity"},
+        },
+        product_id=7,
+        folder_name="f7",
+    )
+    assert str(orig) in args_bottle
+
+    # Model neck-down: panggil ffmpeg crop ke _ref_cache
+    called = []
+
+    def fake_run(cmd, **kwargs):
+        called.append(cmd)
+        out = Path(cmd[-1])
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"\xff\xd8\xff\xe0cropped")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(flow_runner.subprocess, "run", fake_run)
+    args_model = flow_runner.build_scene_args(
+        scene={
+            "scene_no": 1,
+            "duration_sec": 6,
+            "visual_type": "product_photo",
+            "reference_image": "01.jpg",
+            "flow_prompt": {
+                "reference_image_instruction": "Preserve burgundy peplum blouse, neck-down framing only.",
+                "subject": "Burgundy blouse worn from shoulders down",
+            },
+        },
+        product_id=7,
+        folder_name="f7",
+    )
+    assert len(called) == 1
+    assert "crop=iw:ih*0.72:0:ih*0.28,crop='min(iw,ih*9/16)':ih:(iw-out_w)/2:0" in called[0]
+    expected_cropped = config.VIDEOS_DIR / "7" / "_ref_cache" / "01_neckdown_916.jpg"
+    assert str(expected_cropped) in args_model
+
+
+def test_attach_voiceover_extends_video_when_audio_much_longer(tmp_path, monkeypatch):
+    import flow_runner
+
+    vid = tmp_path / "clip.mp4"
+    aud = tmp_path / "vo.mp3"
+    out = tmp_path / "out.mp4"
+    vid.write_bytes(b"v")
+    aud.write_bytes(b"a")
+
+    durs = {str(vid): 5.0, str(aud): 8.0}
+    monkeypatch.setattr(flow_runner, "_get_media_duration", lambda p: durs[str(p)])
+
+    captured_cmds = []
+
+    class FakeProc:
+        returncode = 0
+        stderr = ""
+
+    def fake_run(cmd, **kw):
+        captured_cmds.append(cmd)
+        out.write_bytes(b"merged")
+        return FakeProc()
+
+    monkeypatch.setattr(flow_runner.subprocess, "run", fake_run)
+    flow_runner.attach_voiceover_to_clip(vid, aud, out)
+
+    assert len(captured_cmds) == 1
+    cmd_str = " ".join(captured_cmds[0])
+    assert "tpad=stop_mode=clone:stop_duration=" in cmd_str
+    assert "atempo=1.150" in cmd_str

@@ -306,6 +306,22 @@ def product_detail(request: Request, product_id: int) -> HTMLResponse:
     )
 
 
+@app.post("/products/{product_id}/delete")
+def delete_product_endpoint(product_id: int) -> RedirectResponse:
+    if not services.delete_product(product_id):
+        raise HTTPException(status_code=404, detail="Produk tidak ditemukan")
+    return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.post("/products/{product_id}/images/set-primary")
+def set_primary_image_endpoint(product_id: int, filename: str = Form(...)) -> RedirectResponse:
+    try:
+        services.set_primary_image(product_id, filename)
+    except ValidationError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return RedirectResponse(url=f"/products/{product_id}", status_code=status.HTTP_303_SEE_OTHER)
+
+
 @app.post("/products/{product_id}/affiliate", response_class=HTMLResponse)
 def save_affiliate(request: Request, product_id: int, affiliate_url: str = Form(...)) -> HTMLResponse:
     services.set_affiliate(product_id, affiliate_url)
@@ -352,6 +368,40 @@ def trigger_generate_job(
         name="partials/job_status.html",
         context={"job": job_record},
     )
+
+
+@app.get("/jobs", response_class=HTMLResponse)
+def jobs_list_page(request: Request, status: str | None = None) -> HTMLResponse:
+    items = jobs.list_jobs(status=status)
+    active_count = sum(1 for j in items if j.get("status") in ("queued", "running"))
+    return templates.TemplateResponse(
+        request=request,
+        name="jobs.html",
+        context={
+            "jobs_list": items,
+            "current_status": status,
+            "active_count": active_count,
+        },
+    )
+
+
+@app.post("/jobs/stop-all")
+def stop_all_jobs_endpoint() -> RedirectResponse:
+    jobs.stop_all_active()
+    return RedirectResponse(url="/jobs", status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.post("/jobs/{job_id}/stop")
+def stop_job_endpoint(job_id: int) -> RedirectResponse:
+    jobs.stop_job(job_id)
+    return RedirectResponse(url="/jobs", status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.post("/jobs/{job_id}/delete")
+def delete_job_endpoint(job_id: int) -> RedirectResponse:
+    if not jobs.delete_job(job_id):
+        raise HTTPException(status_code=404, detail="Job tidak ditemukan")
+    return RedirectResponse(url="/jobs", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @app.get("/jobs/{job_id}", response_class=HTMLResponse)
@@ -408,6 +458,10 @@ def view_prompt(request: Request, product_id: int, version: int) -> HTMLResponse
     video_dir = (config.VIDEOS_DIR / str(product_id) / f"v{version}").resolve()
     video_files = [f.name for f in sorted(video_dir.glob("*.mp4"))] if video_dir.exists() and video_dir.is_dir() else []
 
+    import flow_runner
+
+    voiceover_credits_est = flow_runner.estimate_voiceover_credits(prompt_rec["plan"])
+
     return templates.TemplateResponse(
         request=request,
         name="prompt_view.html",
@@ -417,7 +471,70 @@ def view_prompt(request: Request, product_id: int, version: int) -> HTMLResponse
             "plan": prompt_rec["plan"],
             "has_video": len(video_files) > 0,
             "video_files": video_files,
+            "voiceover_credits_est": voiceover_credits_est,
         },
+    )
+
+
+@app.post("/products/{product_id}/prompts/{version}/scenes/{scene_no}/reference")
+def update_scene_reference_endpoint(
+    product_id: int,
+    version: int,
+    scene_no: int,
+    reference_image: str = Form(""),
+) -> RedirectResponse:
+    try:
+        services.update_scene_reference_image(
+            product_id=product_id,
+            version=version,
+            scene_no=scene_no,
+            reference_image=reference_image.strip() or None,
+        )
+    except ValidationError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return RedirectResponse(
+        url=f"/products/{product_id}/prompts/{version}",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+@app.get("/ai-health", response_class=HTMLResponse)
+def ai_health_page(request: Request) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request=request,
+        name="ai_health.html",
+        context={
+            "model_name": config.CLAUDE_MODEL,
+            "base_url": config.get_anthropic_base_url() or "https://api.anthropic.com",
+        },
+    )
+
+
+@app.get("/ai/status", response_class=HTMLResponse)
+def ai_model_status(request: Request) -> HTMLResponse:
+    import generator
+
+    st = generator.check_ai_model_health(timeout_seconds=12.0)
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/ai_status.html",
+        context={"status": st},
+    )
+
+
+@app.get("/elevenlabs/credits", response_class=HTMLResponse)
+def elevenlabs_credits_status(
+    request: Request,
+    estimated: int = 0,
+    refresh: int = 0,
+) -> HTMLResponse:
+    import flow_runner
+
+    info = flow_runner.get_elevenlabs_credits(force_refresh=bool(refresh))
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/elevenlabs_credits.html",
+        context={"credits": info, "estimated": estimated},
     )
 
 
@@ -564,20 +681,141 @@ def save_tiktok_info(
 
 
 @app.get("/schedules", response_class=HTMLResponse)
-def schedules_list(request: Request, status: str | None = None) -> HTMLResponse:
+def schedules_list(
+    request: Request,
+    status: str | None = None,
+    created: int | None = None,
+    error: str | None = None,
+) -> HTMLResponse:
     import tiktok_uploader
 
     posts = services.list_scheduled_posts(status=status)
+    mass_products = services.list_products_for_mass_schedule()
     login_status = tiktok_uploader.check_tiktok_login_status()
+    pending_count = sum(1 for p in posts if p.get("status") == "pending")
     return templates.TemplateResponse(
         request=request,
         name="schedules.html",
         context={
             "posts": posts,
+            "mass_products": mass_products,
+            "default_start_date": datetime.now().strftime("%Y-%m-%d"),
             "current_status": status,
             "login_status": login_status,
             "checked_at": datetime.now().strftime("%H:%M:%S"),
+            "created_slots": created,
+            "mass_error": error,
+            "pending_count": pending_count,
+            "ai_summary": None,
+            "ai_recommendations": {},
         },
+    )
+
+
+@app.post("/schedules/ai-recommend", response_class=HTMLResponse)
+async def schedules_ai_recommend(request: Request) -> HTMLResponse:
+    form = await request.form()
+    raw_ids = form.getlist("product_ids")
+    product_ids = [int(x) for x in raw_ids if str(x).isdigit()]
+    start_date = str(form.get("start_date") or datetime.now().strftime("%Y-%m-%d")).strip()
+    slots_per_product = int(form.get("slots_per_product") or 2)
+    min_gap_minutes = int(form.get("min_gap_minutes") or 60)
+
+    mass_products = services.list_products_for_mass_schedule()
+    ai_summary = None
+    ai_recommendations: dict[int, dict[str, Any]] = {}
+    ai_error = None
+
+    try:
+        res = services.recommend_mass_schedule(
+            product_ids=product_ids,
+            start_date=start_date,
+            slots_per_product=slots_per_product,
+            min_gap_minutes=min_gap_minutes,
+        )
+        ai_summary = res.get("summary")
+        for rec in res.get("recommendations", []):
+            ai_recommendations[int(rec["product_id"])] = rec
+    except Exception as e:
+        ai_error = str(e)
+
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/mass_schedule_table.html",
+        context={
+            "mass_products": mass_products,
+            "selected_ids": set(product_ids),
+            "slots_per_product": slots_per_product,
+            "ai_summary": ai_summary,
+            "ai_recommendations": ai_recommendations,
+            "ai_error": ai_error,
+        },
+    )
+
+
+@app.post("/schedules/mass-create")
+async def schedules_mass_create(request: Request):
+    from urllib.parse import quote
+
+    form = await request.form()
+    raw_ids = form.getlist("product_ids")
+    product_ids = [int(x) for x in raw_ids if str(x).isdigit()]
+    post_mode = str(form.get("post_mode") or "schedule").strip()
+
+    if not product_ids:
+        return RedirectResponse(
+            url=f"/schedules?error={quote('Pilih minimal 1 produk untuk dijadwalkan.')}",
+            status_code=303,
+        )
+
+    items: list[dict[str, Any]] = []
+    for pid in product_ids:
+        raw_times = [str(v).strip() for v in form.getlist(f"slots_{pid}") if str(v).strip()]
+        times: list[str] = []
+        for rt in raw_times:
+            times.extend([t.strip() for t in rt.split(",") if t.strip()])
+        if times:
+            items.append({"product_id": pid, "times": times})
+
+    if not items:
+        return RedirectResponse(
+            url=f"/schedules?error={quote('Jam tayang belum diisi. Klik Cek Rekomendasi Jam AI atau isi manual (YYYY-MM-DD HH:MM).')}",
+            status_code=303,
+        )
+
+    try:
+        res = services.create_mass_schedule(items=items, post_mode=post_mode)
+        return RedirectResponse(url=f"/schedules?created={res['total_slots']}", status_code=303)
+    except Exception as e:
+        return RedirectResponse(url=f"/schedules?error={quote(str(e))}", status_code=303)
+
+
+@app.post("/schedules/execute-pending", response_class=HTMLResponse)
+def execute_pending_schedules_endpoint() -> HTMLResponse:
+    job_id = jobs.submit(
+        kind="tiktok-post-batch",
+        fn=services.execute_all_pending_schedules,
+        payload={},
+    )
+    return HTMLResponse(
+        f'<span class="badge" style="background:#dbeafe; color:#1e40af;" '
+        f'hx-get="/schedules/batch-status/{job_id}" hx-trigger="load delay:4s" hx-swap="outerHTML">'
+        f'⏳ Menjalankan semua antrean pending (Job #{job_id})...</span>'
+    )
+
+
+@app.get("/schedules/batch-status/{job_id}", response_class=HTMLResponse)
+def batch_schedule_status(job_id: int) -> HTMLResponse:
+    job_record = jobs.get(job_id)
+    if not job_record or job_record.get("status") in ("queued", "running"):
+        return HTMLResponse(
+            f'<span class="badge" style="background:#dbeafe; color:#1e40af;" '
+            f'hx-get="/schedules/batch-status/{job_id}" hx-trigger="load delay:4s" hx-swap="outerHTML">'
+            f'⏳ Menjalankan semua antrean pending (Job #{job_id})...</span>'
+        )
+    return HTMLResponse(
+        '<span class="badge" style="background:#dcfce7; color:#15803d;">✓ Selesai, memuat ulang halaman...</span>',
+        headers={"HX-Refresh": "true"},
     )
 
 
@@ -616,6 +854,29 @@ def cancel_scheduled_post(request: Request, post_id: int) -> HTMLResponse:
     )
 
 
+@app.post("/schedules/{post_id}/reschedule", response_class=HTMLResponse)
+def reschedule_post_endpoint(
+    request: Request,
+    post_id: int,
+    scheduled_time: str = Form(...),
+) -> HTMLResponse:
+    try:
+        updated = services.reschedule_post(post_id, scheduled_time)
+    except ValidationError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/schedule_row.html",
+        context={"post": updated},
+    )
+
+
+@app.post("/schedules/bulk-delete")
+def bulk_delete_schedules_endpoint(post_ids: list[int] = Form([])) -> RedirectResponse:
+    services.bulk_delete_scheduled_posts(post_ids)
+    return RedirectResponse(url="/schedules", status_code=status.HTTP_303_SEE_OTHER)
+
+
 @app.get("/schedules/{post_id}/row", response_class=HTMLResponse)
 def scheduled_post_row(request: Request, post_id: int, job_id: int | None = None) -> HTMLResponse:
     post = services.get_scheduled_post(post_id)
@@ -626,11 +887,18 @@ def scheduled_post_row(request: Request, post_id: int, job_id: int | None = None
         job_record = jobs.get(job_id)
         if job_record:
             job_status = job_record.get("status")
-    return templates.TemplateResponse(
+    resp = templates.TemplateResponse(
         request=request,
         name="partials/schedule_row.html",
         context={"post": post, "job_id": job_id, "job_status": job_status},
     )
+    if post.get("status") not in ("pending", "posting") and (
+        job_id or job_status in ("done", "failed", "stopped")
+    ):
+        resp.headers["HX-Refresh"] = "true"
+    elif job_status in ("done", "failed", "stopped"):
+        resp.headers["HX-Refresh"] = "true"
+    return resp
 
 
 @app.post("/products/{product_id}/schedule", response_class=HTMLResponse)

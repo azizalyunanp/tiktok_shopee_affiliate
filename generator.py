@@ -382,20 +382,16 @@ def generate_video_plan(
             and int(product["price_before"]) > int(product["price"])
         )
         price_rule = (
-            f"WAJIB tonjolkan perbandingan harga normal/coret Rp {int(product['price_before']):,} vs harga promo Rp {int(product['price']):,} di Scene 1 & on_screen_text agar penonton merasa untung."
+            "Produk ini sedang promo: tonjolkan kata kunci 'lagi promo' atau 'diskon terbatas' di Scene 1 & on_screen_text. DILARANG memakai istilah 'harga coret' dan DILARANG menyebut nominal angka Rupiah pasti di voiceover/on_screen_text agar aman bila harga toko berubah."
             if has_discount
-            else (
-                f"Tonjolkan harga Rp {int(product['price']):,} dan nilai/kegunaan nyatanya (JANGAN mengarang harga coret karena tidak ada di data)."
-                if product.get("price") is not None
-                else "Fokus pada manfaat langsung & ajakan beli cepat (JANGAN mengarang nominal harga)."
-            )
+            else "Fokus pada nilai, keunggulan nyata, dan stok terbatas (DILARANG memakai istilah 'harga coret' atau menyebut nominal angka Rupiah pasti di voiceover/on_screen_text)."
         )
         hard_selling_instruction = (
             "- KHUSUS GAYA HARD SELLING (JURUS EMAK-EMAK / DIRECT RESPONSE):\n"
-            "  * Detik pertama (Scene 1 'hook') WAJIB langsung sebut ini barang apa, alasan kenapa harus beli sekarang, dan info harga/promo (jangan muter-muter/drama), TANPA ajakan CTA 'klik keranjang kuning' di Scene 1.\n"
+            "  * Detik pertama (Scene 1 'hook') WAJIB langsung sebut ini barang apa, alasan kenapa harus beli sekarang, dan daya tarik promo/kegunaannya (jangan muter-muter/drama), TANPA ajakan CTA 'klik keranjang kuning' di Scene 1.\n"
             f"  * {price_rule}\n"
             "  * Scene 2-3 ('masalah' & 'solusi') langsung tunjukkan fungsi nyata/kebutuhan harian to the point.\n"
-            "  * CTA 'klik keranjang kuning' HANYA ditaruh di Scene terakhir ('cta') bersama pengingat promo.\n"
+            "  * CTA 'klik keranjang kuning' HANYA ditaruh di Scene terakhir ('cta') bersama ajakan cek harga promo di keranjang kuning.\n"
         )
 
     initial_prompt = (

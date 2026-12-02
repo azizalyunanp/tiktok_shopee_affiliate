@@ -321,6 +321,7 @@ def build_scene_args(
     folder_name: str,
     model: str = "omni-flash",
     chained_image_path: Path | None = None,
+    hero_image_path: Path | None = None,
 ) -> list[str]:
     """Bangun argumen baris perintah flow-auto generate create untuk satu scene."""
     scene_no = scene.get("scene_no", 1)
@@ -343,6 +344,13 @@ def build_scene_args(
         # Gunakan flow-ingredients-to-video alih-alih flow-frame-to-video
         # agar tidak gagal mencari slot start/end frame pada antarmuka Flow model terbaru
         mode = "flow-ingredients-to-video"
+        image_args = ["--image", str(ref_img_path)]
+        if (
+            chained_image_path is not None
+            and hero_image_path is not None
+            and hero_image_path != chained_image_path
+        ):
+            image_args.append(str(hero_image_path))
         cmd = [
             "flow-auto",
             "generate",
@@ -350,8 +358,7 @@ def build_scene_args(
             mode,
             "--prompt",
             prompt_text,
-            "--image",
-            str(ref_img_path),
+            *image_args,
             "--model",
             model,
             "--aspect-ratio",
@@ -406,7 +413,7 @@ def burn_scene_text(video_path: Path, text: str, output_path: Path) -> Path:
         return output_path
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    wrapped = textwrap.fill(cleaned, width=24)
+    wrapped = textwrap.fill(cleaned, width=28)
     text_file = output_path.with_suffix(".txt")
     text_file.write_text(wrapped, encoding="utf-8")
 
@@ -419,9 +426,9 @@ def burn_scene_text(video_path: Path, text: str, output_path: Path) -> Path:
     vf = (
         f"drawtext={font_opt}"
         f"textfile='{_escape_ffmpeg_path(text_file)}':"
-        "text_align=center:fontcolor=white:fontsize=h*0.036:"
-        "box=1:boxcolor=black@0.6:boxborderw=14:"
-        "x=(w-text_w)/2:y=h*0.68-text_h/2:line_spacing=8"
+        "text_align=center:fontcolor=white:fontsize=h*0.032:"
+        "box=1:boxcolor=black@0.6:boxborderw=12:"
+        "x=(w-text_w)/2:y=h*0.76-text_h/2:line_spacing=8"
     )
     cmd = [
         "ffmpeg",
@@ -636,36 +643,48 @@ def merge_scene_videos(
             shutil.copy2(clips_to_merge[0], output_path)
             return output_path
 
-        # Gabungkan dengan ffmpeg concat filter + re-encode (fps/sar/audio seragam) agar tidak glitch/patah-patah
+        # Gabungkan dengan ffmpeg xfade (crossfade 0.3s) + re-encode seragam agar transisi mulus
         has_audio_flags = [_has_audio_stream(vp) for vp in clips_to_merge]
         any_audio = any(has_audio_flags)
+        durations = [max(0.8, _get_media_duration(vp) or 5.0) for vp in clips_to_merge]
+        fade = min(0.3, min(durations) * 0.4)
 
         filter_parts: list[str] = []
-        concat_inputs: list[str] = []
         ffmpeg_inputs: list[str] = []
         for idx, vp in enumerate(clips_to_merge):
             ffmpeg_inputs.extend(["-i", str(vp)])
             filter_parts.append(
                 f"[{idx}:v]fps=30,scale=720:1280:force_original_aspect_ratio=decrease,"
-                f"pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v{idx}]"
+                f"pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[v{idx}]"
             )
             if any_audio:
                 if has_audio_flags[idx]:
                     filter_parts.append(
-                        f"[{idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,aresample=async=1[a{idx}]"
+                        f"[{idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,aresample=async=1,asetpts=PTS-STARTPTS[a{idx}]"
                     )
                 else:
-                    dur = max(0.5, _get_media_duration(vp) or 5.0)
                     filter_parts.append(
-                        f"anullsrc=channel_layout=stereo:sample_rate=44100:d={dur:.3f}[a{idx}]"
+                        f"anullsrc=channel_layout=stereo:sample_rate=44100:d={durations[idx]:.3f}[a{idx}]"
                     )
-                concat_inputs.append(f"[v{idx}][a{idx}]")
-            else:
-                concat_inputs.append(f"[v{idx}]")
 
         n = len(clips_to_merge)
-        concat_a = 1 if any_audio else 0
-        filter_parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a={concat_a}[vout]{'[aout]' if any_audio else ''}")
+        cur_v = "v0"
+        cur_a = "a0"
+        offset = durations[0] - fade
+        for idx in range(1, n):
+            out_v = "vout" if idx == n - 1 else f"vx{idx}"
+            filter_parts.append(
+                f"[{cur_v}][v{idx}]xfade=transition=fade:duration={fade:.3f}:offset={max(0.1, offset):.3f}[{out_v}]"
+            )
+            cur_v = out_v
+            if any_audio:
+                out_a = "aout" if idx == n - 1 else f"ax{idx}"
+                filter_parts.append(
+                    f"[{cur_a}][a{idx}]acrossfade=d={fade:.3f}:c1=tri:c2=tri[{out_a}]"
+                )
+                cur_a = out_a
+            offset += durations[idx] - fade
+
         filter_complex = ";".join(filter_parts)
 
         ffmpeg_cmd = [
@@ -691,9 +710,9 @@ def merge_scene_videos(
             proc = subprocess.run(ffmpeg_cmd, capture_output=True, text=True, timeout=240)
             if proc.returncode == 0 and output_path.exists() and output_path.stat().st_size > 0:
                 return output_path
-            logger.warning("ffmpeg concat filter gagal: %s", proc.stderr.strip()[:300])
+            logger.warning("ffmpeg xfade gagal: %s", proc.stderr.strip()[:300])
         except Exception as e:
-            logger.warning("ffmpeg concat filter error: %s", e)
+            logger.warning("ffmpeg xfade error: %s", e)
 
         # Fallback: flow-auto merge
         cmd = ["flow-auto", "merge", "-o", str(output_path)] + [str(p) for p in clips_to_merge]
@@ -715,6 +734,7 @@ def render_video_plan_flow(
     model: str = "omni-flash",
     db_path: Path | str | None = None,
     progress_cb: Callable[[str], None] | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
     """Kirim seluruh scene prompt plan ke Google Flow via Flow Connector CLI dengan rantai Last-Frame Anchor."""
     import time
@@ -746,9 +766,21 @@ def render_video_plan_flow(
 
     downloads_dir = Path.home() / "Downloads" / folder_name
 
+    if force:
+        for old_mp4 in target_dir.glob("*.mp4"):
+            old_mp4.unlink(missing_ok=True)
+        for old_frame in frames_dir.glob("*.jpg"):
+            old_frame.unlink(missing_ok=True)
+        if downloads_dir.exists():
+            for old_dl in downloads_dir.glob("*.mp4"):
+                old_dl.unlink(missing_ok=True)
+
     completed_scene_paths: list[Path] = []
     prev_last_frame: Path | None = None
     scene1_ref = scenes[0].get("reference_image") if scenes else None
+    hero_image_path = _resolve_reference_image(product_id, scene1_ref)
+    if hero_image_path and _needs_neck_down_crop(scenes[0].get("flow_prompt", "")):
+        hero_image_path = _crop_neck_down_image(hero_image_path, product_id)
 
     for idx, sc in enumerate(scenes, start=1):
         scene_no = sc.get("scene_no", idx)
@@ -768,30 +800,24 @@ def render_video_plan_flow(
                 prev_last_frame = None
             continue
 
-        sc_ref = sc.get("reference_image")
-        use_explicit_ref = (
-            idx > 1
-            and sc.get("visual_type") == "product_photo"
-            and bool(sc_ref)
-            and sc_ref != scene1_ref
-        )
-        chain_img = None if use_explicit_ref else prev_last_frame
+        chain_img = prev_last_frame if idx > 1 else None
         msg = (
-            f"Memproses Scene #{scene_no} (pakai foto referensi {sc_ref})..."
-            if use_explicit_ref
-            else f"Memproses Scene #{scene_no} (100% konsisten via Last-Frame Anchor)..."
+            f"Memproses Scene #{scene_no} (Last-Frame Anchor + Hero {scene1_ref or 'utama'})..."
+            if chain_img
+            else f"Memproses Scene #{scene_no} (Hero {scene1_ref or 'utama'})..."
         )
         logger.info(msg)
         if progress_cb:
             progress_cb(msg)
 
-        # 1. Bangun argumen untuk scene ini (pakai foto referensi eksplisit bila berbeda dari Scene 1, atau prev_last_frame)
+        # 1. Bangun argumen untuk scene ini (Scene 2-N selalu gabung last_frame sebelumnya + foto hero utama)
         args = build_scene_args(
             scene=sc,
             product_id=product_id,
             folder_name=folder_name,
             model=model,
             chained_image_path=chain_img,
+            hero_image_path=hero_image_path if idx > 1 else None,
         )
 
         # 2. Submit job scene

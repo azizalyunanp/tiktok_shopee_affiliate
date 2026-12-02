@@ -299,10 +299,22 @@ def product_detail(request: Request, product_id: int) -> HTMLResponse:
     if not prod:
         raise HTTPException(status_code=404, detail="Produk tidak ditemukan")
 
+    img_versions: dict[str, int] = {}
+    for im in prod.get("images") or []:
+        lp = Path(im["local_path"])
+        try:
+            img_versions[lp.name] = lp.stat().st_mtime_ns
+        except OSError:
+            img_versions[lp.name] = 0
+
     return templates.TemplateResponse(
         request=request,
         name="product_detail.html",
-        context={"product": prod},
+        context={
+            "product": prod,
+            "img_versions": img_versions,
+            "primary_updated": request.query_params.get("primary_updated") == "1",
+        },
     )
 
 
@@ -319,7 +331,7 @@ def set_primary_image_endpoint(product_id: int, filename: str = Form(...)) -> Re
         services.set_primary_image(product_id, filename)
     except ValidationError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return RedirectResponse(url=f"/products/{product_id}", status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse(url=f"/products/{product_id}?primary_updated=1", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @app.post("/products/{product_id}/affiliate", response_class=HTMLResponse)
@@ -586,7 +598,7 @@ def serve_image(product_id: int, filename: str) -> FileResponse:
     if not target_path.exists() or not target_path.is_file():
         raise HTTPException(status_code=404, detail="Gambar tidak ditemukan")
 
-    return FileResponse(path=str(target_path))
+    return FileResponse(path=str(target_path), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/videos/{product_id}/{version}/{filename}")
@@ -622,11 +634,12 @@ def trigger_render_flow_job(
     product_id: int,
     version: int,
     model: str = Form("omni-flash"),
+    force: bool = Form(False),
 ) -> HTMLResponse:
     job_id = jobs.submit(
         kind="render-flow",
         fn=services.render_flow,
-        payload={"product_id": product_id, "version": version, "model": model},
+        payload={"product_id": product_id, "version": version, "model": model, "force": bool(force)},
     )
     job_record = jobs.get(job_id)
     return templates.TemplateResponse(

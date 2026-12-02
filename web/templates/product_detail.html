@@ -19,12 +19,18 @@
 <!-- Gallery -->
 <div class="card">
   <h3>Galeri Foto Produk <span style="font-size:0.75rem; font-weight:normal; color:var(--text-muted);">(Klik foto untuk buka resolusi HD di tab baru)</span></h3>
+  {% if primary_updated %}
+    <div style="margin:8px 0 12px; padding:8px 12px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:6px; color:#166534; font-size:0.85rem;">
+      ✓ Foto utama berhasil diperbarui.
+    </div>
+  {% endif %}
   <div class="grid-gallery">
     {% for img in product.images %}
       {% set fname = img.local_path.replace('\\', '/').split('/')[-1] %}
+      {% set ver = img_versions.get(fname, 0) if img_versions is defined else 0 %}
       <div style="display:flex; flex-direction:column; align-items:center; gap:4px;">
-        <a href="/images/{{ product.id }}/{{ fname }}" target="_blank" rel="noopener noreferrer" title="Buka gambar HD di tab baru" style="display:inline-block; transition:transform 0.15s ease;">
-          <img src="/images/{{ product.id }}/{{ fname }}" class="thumbnail-md" alt="Foto #{{ img.position }}" style="cursor:zoom-in;">
+        <a href="/images/{{ product.id }}/{{ fname }}?v={{ ver }}" target="_blank" rel="noopener noreferrer" title="Buka gambar HD di tab baru" style="display:inline-block; transition:transform 0.15s ease;">
+          <img src="/images/{{ product.id }}/{{ fname }}?v={{ ver }}" class="thumbnail-md" alt="Foto #{{ img.position }}" style="cursor:zoom-in;">
         </a>
         {% if loop.first %}
           <span class="badge" style="background:#dcfce7; color:#15803d; font-size:0.68rem;">✓ Foto Utama</span>

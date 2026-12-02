@@ -325,6 +325,7 @@ def render_flow(
     version: int | None = None,
     model: str = "omni-flash",
     db_path: Path | str | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
     import flow_runner
 
@@ -333,6 +334,7 @@ def render_flow(
         version=version,
         model=model,
         db_path=db_path,
+        force=force,
     )
 
 

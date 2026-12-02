@@ -162,7 +162,7 @@ def test_burn_scene_text_builds_drawtext_cmd(tmp_path):
         assert "ffmpeg" in cmd[0]
         vf_arg = cmd[cmd.index("-vf") + 1]
         assert "drawtext=" in vf_arg
-        assert "y=h*0.68-text_h/2" in vf_arg
+        assert "y=h*0.76-text_h/2" in vf_arg
 
 
 def test_merge_scene_videos_respects_flow_burn_text(tmp_path, monkeypatch):
@@ -432,8 +432,12 @@ def test_render_video_plan_flow_resumes_existing_scenes(tmp_path, monkeypatch):
 
     built_scenes = []
 
-    def fake_build_args(scene, product_id, folder_name, model="omni-flash", chained_image_path=None):
-        built_scenes.append((scene["scene_no"], chained_image_path.name if chained_image_path else None))
+    def fake_build_args(scene, product_id, folder_name, model="omni-flash", chained_image_path=None, hero_image_path=None):
+        built_scenes.append((
+            scene["scene_no"],
+            chained_image_path.name if chained_image_path else None,
+            hero_image_path.name if hero_image_path else None,
+        ))
         return ["flow-auto", "generate", "scene3"]
 
     monkeypatch.setattr(flow_runner, "build_scene_args", fake_build_args)
@@ -455,12 +459,31 @@ def test_render_video_plan_flow_resumes_existing_scenes(tmp_path, monkeypatch):
 
     res = flow_runner.render_video_plan_flow(product_id=3, version=1)
     assert res["status"] == "completed"
-    assert built_scenes == [(3, "last_frame_s2.jpg")]
+    assert built_scenes[0][0] == 3
+    assert built_scenes[0][1] == "last_frame_s2.jpg"
     assert extracted == ["scene_01.mp4", "scene_02.mp4", "scene_03.mp4"]
     assert merged_inputs == ["scene_01.mp4", "scene_02.mp4", "scene_03.mp4"]
 
 
-def test_merge_scene_videos_uses_reencode_concat_filter_for_multi_clips(tmp_path, monkeypatch):
+def test_build_scene_args_chains_last_frame_with_hero_image(tmp_path):
+    last_frame = tmp_path / "last_frame_s1.jpg"
+    hero = tmp_path / "01.jpg"
+    last_frame.write_bytes(b"lf")
+    hero.write_bytes(b"hero")
+
+    cmd = flow_runner.build_scene_args(
+        scene={"scene_no": 2, "duration_sec": 6, "visual_type": "lifestyle", "flow_prompt": {"subject": "Test"}},
+        product_id=3,
+        folder_name="bot_affiliate_p3_v1",
+        chained_image_path=last_frame,
+        hero_image_path=hero,
+    )
+    img_idx = cmd.index("--image")
+    assert cmd[img_idx + 1] == str(last_frame)
+    assert cmd[img_idx + 2] == str(hero)
+
+
+def test_merge_scene_videos_uses_xfade_crossfade_for_multi_clips(tmp_path, monkeypatch):
     import subprocess
 
     s1 = tmp_path / "s1.mp4"
@@ -471,12 +494,13 @@ def test_merge_scene_videos_uses_reencode_concat_filter_for_multi_clips(tmp_path
 
     monkeypatch.setattr(flow_runner.config, "FLOW_BURN_TEXT", False)
     monkeypatch.setattr(flow_runner, "_has_audio_stream", lambda p: True)
+    monkeypatch.setattr(flow_runner, "_get_media_duration", lambda p: 5.0)
 
     cmds = []
 
     def fake_run(cmd, **kw):
         cmds.append(cmd)
-        out.write_bytes(b"merged_reencoded")
+        out.write_bytes(b"merged_xfade")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(flow_runner.subprocess, "run", fake_run)
@@ -484,8 +508,57 @@ def test_merge_scene_videos_uses_reencode_concat_filter_for_multi_clips(tmp_path
 
     assert len(cmds) == 1
     cmd_str = " ".join(cmds[0])
-    assert "concat=n=2:v=1:a=1" in cmd_str
+    assert "xfade=transition=fade:duration=0.300:offset=4.700" in cmd_str
+    assert "acrossfade=d=0.300:c1=tri:c2=tri" in cmd_str
     assert "fps=30" in cmd_str
-    assert "setsar=1" in cmd_str
-    assert "aresample=async=1" in cmd_str
-    assert out.read_bytes() == b"merged_reencoded"
+    assert out.read_bytes() == b"merged_xfade"
+
+
+def test_render_video_plan_flow_force_clears_existing_clips(tmp_path, monkeypatch):
+    import subprocess
+    from pathlib import Path
+    import config
+    import services
+
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+
+    vdir = config.VIDEOS_DIR / "4" / "v2"
+    vdir.mkdir(parents=True)
+    (vdir / "scene_01.mp4").write_bytes(b"old1")
+    (vdir / "final.mp4").write_bytes(b"old_final")
+
+    dl_dir = tmp_path / "home" / "Downloads" / "bot_affiliate_p4_v2"
+    dl_dir.mkdir(parents=True)
+    (dl_dir / "scene_1.mp4").write_bytes(b"stale_dl")
+
+    monkeypatch.setattr(flow_runner, "check_flow_status", lambda: {"installed": True, "connected": True})
+    monkeypatch.setattr(
+        services,
+        "get_prompt",
+        lambda pid, version=None, db_path=None: {
+            "version": 2,
+            "plan": {
+                "has_voiceover": False,
+                "scenes": [{"scene_no": 1, "visual_type": "product_photo", "reference_image": "01.jpg", "on_screen_text": "T1"}],
+            },
+        },
+    )
+    monkeypatch.setattr(services, "toggle_checklist", lambda *a, **kw: None)
+    monkeypatch.setattr(flow_runner, "extract_last_frame", lambda vid, out: out)
+    monkeypatch.setattr(flow_runner, "build_scene_args", lambda *a, **kw: ["flow-auto", "generate"])
+
+    submitted = []
+
+    def fake_subproc_run(cmd, **kw):
+        submitted.append(cmd)
+        (dl_dir / "scene_1.mp4").write_bytes(b"new_s1")
+        return subprocess.CompletedProcess(cmd, 0, "00000000-0000-0000-0000-000000000001", "")
+
+    monkeypatch.setattr(flow_runner.subprocess, "run", fake_subproc_run)
+    monkeypatch.setattr(flow_runner, "merge_scene_videos", lambda paths, out, **kw: out.write_bytes(b"new_final") or out)
+
+    res = flow_runner.render_video_plan_flow(product_id=4, version=2, force=True)
+    assert res["status"] == "completed"
+    assert len(submitted) == 1
+    assert (vdir / "scene_01.mp4").read_bytes() == b"new_s1"

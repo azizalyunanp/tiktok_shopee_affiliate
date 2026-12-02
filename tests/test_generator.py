@@ -326,7 +326,7 @@ def test_recommend_schedule_enforces_4h_same_product_gap():
     assert (dt2 - dt1).total_seconds() >= 240 * 60
 
 
-def test_hard_selling_prompt_includes_price_comparison_when_available(sample_valid_plan):
+def test_hard_selling_prompt_includes_safe_promo_when_discount_available(sample_valid_plan):
     client = make_mock_client([json.dumps(sample_valid_plan)])
     prod = {
         "id": 1,
@@ -341,8 +341,9 @@ def test_hard_selling_prompt_includes_price_comparison_when_available(sample_val
     sent_prompt = client.messages.create.call_args.kwargs["messages"][0]["content"]
     assert "HARD SELLING" in sent_prompt
     assert "TANPA ajakan CTA" in sent_prompt
-    assert "Rp 180,000" in sent_prompt
-    assert "Rp 77,805" in sent_prompt
+    assert "lagi promo" in sent_prompt
+    assert "DILARANG memakai istilah 'harga coret'" in sent_prompt
+    assert "DILARANG menyebut nominal angka Rupiah pasti" in sent_prompt
 
 
 def test_hard_selling_prompt_forbids_fake_strikethrough_when_price_before_missing(sample_valid_plan):
@@ -359,4 +360,4 @@ def test_hard_selling_prompt_forbids_fake_strikethrough_when_price_before_missin
     generator.generate_video_plan(prod, ["01.jpg"], style="hard_selling", duration=24, client=client)
     sent_prompt = client.messages.create.call_args.kwargs["messages"][0]["content"]
     assert "HARD SELLING" in sent_prompt
-    assert "JANGAN mengarang harga coret" in sent_prompt
+    assert "DILARANG memakai istilah 'harga coret'" in sent_prompt

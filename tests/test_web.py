@@ -592,7 +592,17 @@ def test_web_set_primary_and_update_scene_reference(client, tmp_path, monkeypatc
         follow_redirects=False,
     )
     assert res_pri.status_code == 303
+    assert "primary_updated=1" in res_pri.headers["location"]
     assert (config.IMAGES_DIR / str(prod_id) / f1).read_bytes() == b"TWO"
+
+    res_detail = client.get(f"/products/{prod_id}?primary_updated=1")
+    assert res_detail.status_code == 200
+    assert "Foto utama berhasil diperbarui." in res_detail.text
+    assert f"/images/{prod_id}/{f1}?v=" in res_detail.text
+
+    res_img = client.get(f"/images/{prod_id}/{f1}")
+    assert res_img.status_code == 200
+    assert res_img.headers.get("cache-control") == "no-store"
 
     plan = {
         "video_title": "Web Ref",
@@ -676,3 +686,25 @@ def test_reschedule_and_bulk_delete_endpoints(client, tmp_path):
     assert res_del.status_code == 303
     assert services.get_scheduled_post(p1) is None
     assert services.get_scheduled_post(p2) is None
+
+
+def test_trigger_render_flow_forwards_force_flag(client, monkeypatch):
+    import jobs
+
+    captured = {}
+
+    def fake_submit(kind, fn, payload):
+        captured["kind"] = kind
+        captured["payload"] = payload
+        return 99
+
+    monkeypatch.setattr(jobs, "submit", fake_submit)
+    monkeypatch.setattr(jobs, "get", lambda jid: {"id": jid, "kind": "render-flow", "status": "queued", "message": ""})
+
+    res = client.post(
+        "/products/4/prompts/2/render-flow",
+        data={"model": "omni-flash", "force": "true"},
+    )
+    assert res.status_code == 200
+    assert captured["kind"] == "render-flow"
+    assert captured["payload"]["force"] is True

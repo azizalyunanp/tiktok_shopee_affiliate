@@ -466,25 +466,122 @@ def _month_number(month_text: str) -> int:
     raise ValueError(f"Nama bulan tidak dikenal: {month_text!r}")
 
 
+_DATE_TRIGGER_RE = re.compile(
+    r"(?:"
+    r"(?:Jan|Feb|Mar|Apr|May|Mei|Jun|Jul|Aug|Agu|Sep|Oct|Okt|Nov|Dec|Des)[a-z]*\s+\d{1,2},?\s+20\d{2}"
+    r"|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Mei|Jun|Jul|Aug|Agu|Sep|Oct|Okt|Nov|Dec|Des)[a-z]*\s+20\d{2}"
+    r"|20\d{2}-\d{2}-\d{2}"
+    r")",
+    re.I,
+)
+_TIME_TRIGGER_RE = re.compile(r"^\s*\d{1,2}:\d{2}\s*$")
+
+
+def _get_schedule_container(page: Page) -> Any:
+    picker = page.locator(".scheduled-picker").first
+    if picker.count():
+        return picker
+    when_sec = page.locator('input[name="postSchedule"]').first.locator(
+        "xpath=ancestor::div[contains(., 'When to post') or contains(., 'Waktu posting')][1]"
+    )
+    if when_sec.count():
+        return when_sec
+    return page
+
+
+def _click_schedule_date_trigger(page: Page, picker: Any) -> None:
+    inputs = picker.locator("input.TUXTextInputCore-input")
+    if inputs.count() >= 2 and inputs.nth(1).is_visible():
+        inputs.nth(1).scroll_into_view_if_needed()
+        inputs.nth(1).click()
+        return
+
+    for scope in (picker, page):
+        btn = scope.locator('button, [role="button"], [role="combobox"]').filter(
+            has_text=_DATE_TRIGGER_RE
+        ).first
+        if btn.count() and btn.is_visible():
+            btn.scroll_into_view_if_needed()
+            btn.click()
+            return
+
+    if inputs.count() >= 1 and inputs.first.is_visible():
+        inputs.first.scroll_into_view_if_needed()
+        inputs.first.click()
+        return
+
+    raise UploadError("Trigger kalender jadwal TikTok Studio tidak ditemukan.")
+
+
+def _click_schedule_time_trigger(page: Page, picker: Any) -> None:
+    for scope in (picker, page):
+        btn = scope.locator('button, [role="button"], [role="combobox"]').filter(
+            has_text=_TIME_TRIGGER_RE
+        ).first
+        if btn.count() and btn.is_visible():
+            btn.scroll_into_view_if_needed()
+            btn.click()
+            return
+
+    inputs = picker.locator("input.TUXTextInputCore-input")
+    if inputs.count() >= 1 and inputs.nth(0).is_visible():
+        inputs.nth(0).scroll_into_view_if_needed()
+        inputs.nth(0).click()
+        return
+
+    raise UploadError("Trigger pemilih jam jadwal TikTok Studio tidak ditemukan.")
+
+
 def _fill_schedule_date(page: Page, dt: datetime) -> None:
     """Buka kalender TikTok, geser ke bulan target, klik tanggal yang valid."""
-    picker = page.locator(".scheduled-picker").first
-    picker.locator("input.TUXTextInputCore-input").nth(1).click()
-    picker.locator(".calendar-wrapper").first.wait_for(state="visible", timeout=10000)
-    page.wait_for_timeout(600)
+    picker = _get_schedule_container(page)
+    _click_schedule_date_trigger(page, picker)
 
+    panel = page.locator(".DatePicker__panel, .calendar-wrapper").first
+    panel.wait_for(state="visible", timeout=10000)
+    page.wait_for_timeout(500)
+
+    is_new_ui = page.locator(".DatePicker__panel").count() > 0
+    if is_new_ui:
+        cal = page.locator(".DatePicker__panel").first
+        for _ in range(14):
+            month = cal.locator(".DatePicker__titleMonth").first.inner_text().strip()
+            year = cal.locator(".DatePicker__titleYear").first.inner_text().strip()
+            cur_month_num = _month_number(month)
+            if cur_month_num == dt.month and year == str(dt.year):
+                break
+            forward = (dt.year, dt.month) > (int(year), cur_month_num)
+            nav_sel = 'button[aria-label="Next month"]' if forward else 'button[aria-label="Previous month"]'
+            nav_btn = cal.locator(nav_sel).first
+            if not nav_btn.count():
+                navs = cal.locator(".DatePicker__nav")
+                nav_btn = navs.nth(navs.count() - 1 if forward else 0)
+            nav_btn.click()
+            page.wait_for_timeout(400)
+
+        days = cal.locator('button.DatePicker__day[data-outside="false"]:not([disabled])')
+        for i in range(days.count()):
+            day_btn = days.nth(i)
+            if day_btn.inner_text().strip() == str(dt.day):
+                day_btn.click()
+                page.wait_for_timeout(500)
+                return
+        logger.warning("Tanggal %s tidak bisa dipilih di DatePicker TikTok.", dt.date())
+        return
+
+    cal = page.locator(".calendar-wrapper").first
     for _ in range(14):
-        month = picker.locator(".month-title").first.inner_text().strip()
-        year = picker.locator(".year-title").first.inner_text().strip()
+        month = cal.locator(".month-title").first.inner_text().strip()
+        year = cal.locator(".year-title").first.inner_text().strip()
         cur_month_num = _month_number(month)
         if cur_month_num == dt.month and year == str(dt.year):
             break
-        arrows = picker.locator(".month-header-wrapper .arrow")
+        arrows = cal.locator(".month-header-wrapper .arrow")
         forward = (dt.year, dt.month) > (int(year), cur_month_num)
         arrows.nth(arrows.count() - 1 if forward else 0).click()
         page.wait_for_timeout(500)
 
-    cells = picker.locator(".day-span-container")
+    cells = cal.locator(".day-span-container")
     for i in range(cells.count()):
         cell = cells.nth(i)
         day = cell.locator(".day").first
@@ -498,27 +595,47 @@ def _fill_schedule_date(page: Page, dt: datetime) -> None:
 
 def _fill_schedule_time(page: Page, dt: datetime) -> None:
     """Buka time picker TikTok, klik jam lalu menit (kelipatan 5)."""
-    picker = page.locator(".scheduled-picker").first
-    picker.locator("input.TUXTextInputCore-input").nth(0).click()
-    page.wait_for_timeout(800)
+    picker = _get_schedule_container(page)
+    _click_schedule_time_trigger(page, picker)
 
-    lists = picker.locator(".tiktok-timepicker-option-list")
-    for idx, target in ((0, f"{dt.hour:02d}"), (1, f"{dt.minute:02d}")):
-        if lists.count() <= idx:
-            continue
-        items = lists.nth(idx).locator(".tiktok-timepicker-option-item")
+    panel = page.locator('.TimePicker__panel, .tiktok-timepicker-option-list, [role="listbox"]').first
+    panel.wait_for(state="visible", timeout=10000)
+    page.wait_for_timeout(500)
+
+    lists = page.locator(".tiktok-timepicker-option-list")
+    item_sel = ".tiktok-timepicker-option-item"
+    if lists.count() == 0:
+        lists = page.locator('.TimePicker__panel [role="listbox"], [role="listbox"]')
+        item_sel = '[role="option"]:not([data-disabled="true"])'
+
+    if lists.count() == 1:
+        target_full = f"{dt.hour:02d}:{dt.minute:02d}"
+        items = lists.first.locator(item_sel)
         for j in range(items.count()):
             item = items.nth(j)
-            if item.inner_text().strip() == target:
+            if item.inner_text().strip() == target_full:
                 item.scroll_into_view_if_needed()
                 item.click()
                 page.wait_for_timeout(400)
                 break
+    else:
+        for idx, target in ((0, f"{dt.hour:02d}"), (1, f"{dt.minute:02d}")):
+            if lists.count() <= idx:
+                continue
+            items = lists.nth(idx).locator(item_sel)
+            for j in range(items.count()):
+                item = items.nth(j)
+                if item.inner_text().strip() == target:
+                    item.scroll_into_view_if_needed()
+                    item.click()
+                    page.wait_for_timeout(400)
+                    break
+
     page.keyboard.press("Escape")
     page.wait_for_timeout(300)
     # Klik luar picker bila dropdown masih terbuka
     try:
-        if lists.first.is_visible():
+        if lists.count() and lists.first.is_visible():
             page.locator("body").click(position={"x": 10, "y": 10})
             page.wait_for_timeout(300)
     except Exception:

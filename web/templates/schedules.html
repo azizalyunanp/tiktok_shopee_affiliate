@@ -42,6 +42,11 @@
     ✓ Berhasil membuat <strong>{{ created_slots }} slot</strong> jadwal ke antrean TikTok Studio!
   </div>
 {% endif %}
+{% if rescheduled_count %}
+  <div style="background:#dcfce7; border:1px solid #bbf7d0; color:#166534; padding:10px 14px; border-radius:6px; margin-bottom:16px; font-size:0.875rem;">
+    ✓ Berhasil menjadwalkan ulang <strong>{{ rescheduled_count }} jadwal gagal</strong> ke status pending!
+  </div>
+{% endif %}
 {% if mass_error %}
   <div style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:10px 14px; border-radius:6px; margin-bottom:16px; font-size:0.875rem;">
     ⚠ Gagal menjadwalkan massal: {{ mass_error }}
@@ -100,9 +105,14 @@
     </div>
 
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:12px;">
-      <button type="button" class="btn btn-secondary btn-sm" onclick="document.querySelectorAll('.mass-prod-cb:not(:disabled)').forEach(c => c.checked = true);">
-        Pilih Semua Siap
-      </button>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="document.querySelectorAll('.mass-prod-cb:not(:disabled)').forEach(c => c.checked = true); var sa = document.getElementById('mass-select-all'); if (sa) sa.checked = true;">
+          Pilih Semua Siap
+        </button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="document.querySelectorAll('.mass-prod-cb:not(:disabled)').forEach(c => c.checked = false); var sa = document.getElementById('mass-select-all'); if (sa) sa.checked = false;">
+          Batal Pilih Semua
+        </button>
+      </div>
       <button type="submit" class="btn btn-sm">
         📅 Buat Semua Jadwal
       </button>
@@ -122,6 +132,50 @@
                 hx-swap="innerHTML">
           ▶ Jalankan Semua Pending ({{ pending_count }})
         </button>
+      {% endif %}
+      {% if failed_count > 0 %}
+        <button type="button"
+                class="btn btn-sm"
+                style="background:#d97706; border-color:#d97706;"
+                hx-post="/schedules/execute-failed"
+                hx-target="#batch-exec-status"
+                hx-swap="innerHTML"
+                hx-confirm="Coba jalankan ulang semua {{ failed_count }} jadwal yang gagal ke TikTok Studio?">
+          ↻ Coba Lagi Semua Gagal ({{ failed_count }})
+        </button>
+        <details style="display:inline-block; position:relative;">
+          <summary class="btn btn-secondary btn-sm" style="list-style:none; cursor:pointer; color:#b45309; border-color:#fcd34d; background:#fffbeb;">
+            🕒 Reschedule Semua Gagal ({{ failed_count }})
+          </summary>
+          <form method="post"
+                action="/schedules/reschedule-failed"
+                onsubmit="return confirm('Jadwalkan ulang {{ failed_count }} jadwal yang gagal ke status pending?');"
+                style="position:absolute; right:0; top:calc(100% + 6px); z-index:20; background:#fff; border:1px solid var(--border); border-radius:8px; padding:10px; box-shadow:0 4px 12px rgba(0,0,0,0.12); display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap; min-width:300px;">
+            <div>
+              <label style="display:block; font-size:0.72rem; font-weight:600; margin-bottom:3px;">Mulai Tayang</label>
+              <input type="datetime-local"
+                     name="start_time"
+                     value="{{ default_reschedule_start }}"
+                     class="form-control"
+                     style="font-size:0.75rem; padding:4px 6px;"
+                     required>
+            </div>
+            <div>
+              <label style="display:block; font-size:0.72rem; font-weight:600; margin-bottom:3px;">Jeda (menit)</label>
+              <input type="number"
+                     name="interval_minutes"
+                     value="60"
+                     min="1"
+                     max="1440"
+                     class="form-control"
+                     style="width:72px; font-size:0.75rem; padding:4px 6px;"
+                     required>
+            </div>
+            <button type="submit" class="btn btn-sm" style="font-size:0.75rem;">
+              Terapkan
+            </button>
+          </form>
+        </details>
       {% endif %}
       {% if posts %}
         <form id="bulk-delete-form" method="post" action="/schedules/bulk-delete" onsubmit="return confirm('Hapus semua jadwal yang dicentang?');" style="margin:0;">

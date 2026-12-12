@@ -97,7 +97,11 @@
   {% if plan.has_voiceover %}
     <div style="margin-top:10px; padding:8px 10px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
       <span style="font-size:0.8rem; color:#1e3a8a;">
-        🎙️ <strong>Estimasi Voiceover ElevenLabs:</strong> {{ voiceover_credits_est }} credit (dari total karakter narasi semua scene)
+        {% if tts_provider == "gemini" %}
+          🎙️ <strong>Voiceover Google AI Studio (Gemini TTS):</strong> {{ voiceover_credits_est }} karakter narasi
+        {% else %}
+          🎙️ <strong>Estimasi Voiceover ElevenLabs:</strong> {{ voiceover_credits_est }} credit (dari total karakter narasi semua scene)
+        {% endif %}
       </span>
       <div hx-get="/elevenlabs/credits?estimated={{ voiceover_credits_est }}" hx-trigger="load" hx-swap="innerHTML">
         <span style="font-size:0.75rem; color:var(--text-muted);">Memuat sisa credit…</span>

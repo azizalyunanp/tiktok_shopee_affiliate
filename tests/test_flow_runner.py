@@ -290,6 +290,8 @@ def test_format_flow_prompt_text_includes_reference_instruction():
     })
     assert txt.startswith("Preserve exact white polo shirt and white collar.")
     assert "White polo zipper shirt" in txt
+    assert "no external promo banners" in txt
+    assert "no infographic text" in txt
 
 
 def test_neck_down_crop_triggers_only_when_needed(tmp_path, monkeypatch):
@@ -391,6 +393,7 @@ def test_render_video_plan_flow_resumes_existing_scenes(tmp_path, monkeypatch):
     import config
     import services
 
+    monkeypatch.setattr(config, "IMAGES_DIR", tmp_path / "images")
     monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
 
@@ -495,6 +498,7 @@ def test_merge_scene_videos_uses_xfade_crossfade_for_multi_clips(tmp_path, monke
     monkeypatch.setattr(flow_runner.config, "FLOW_BURN_TEXT", False)
     monkeypatch.setattr(flow_runner, "_has_audio_stream", lambda p: True)
     monkeypatch.setattr(flow_runner, "_get_media_duration", lambda p: 5.0)
+    monkeypatch.setattr(flow_runner, "_get_video_fps", lambda p, default=30: 24)
 
     cmds = []
 
@@ -510,7 +514,7 @@ def test_merge_scene_videos_uses_xfade_crossfade_for_multi_clips(tmp_path, monke
     cmd_str = " ".join(cmds[0])
     assert "xfade=transition=fade:duration=0.300:offset=4.700" in cmd_str
     assert "acrossfade=d=0.300:c1=tri:c2=tri" in cmd_str
-    assert "fps=30" in cmd_str
+    assert "fps=24" in cmd_str
     assert out.read_bytes() == b"merged_xfade"
 
 
@@ -520,7 +524,9 @@ def test_render_video_plan_flow_force_clears_existing_clips(tmp_path, monkeypatc
     import config
     import services
 
+    monkeypatch.setattr(config, "IMAGES_DIR", tmp_path / "images")
     monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+    monkeypatch.setattr(config, "FLOW_BURN_TEXT", False)
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
 
     vdir = config.VIDEOS_DIR / "4" / "v2"
@@ -562,3 +568,162 @@ def test_render_video_plan_flow_force_clears_existing_clips(tmp_path, monkeypatc
     assert res["status"] == "completed"
     assert len(submitted) == 1
     assert (vdir / "scene_01.mp4").read_bytes() == b"new_s1"
+
+
+def test_synthesize_voiceover_gemini_normalizes_and_converts_pcm(tmp_path, monkeypatch):
+    import base64
+    import subprocess
+    from pathlib import Path
+
+    assert flow_runner._normalize_indonesian_tts_text("Sudah BPOM  dan SPF 50 UV!") == "Sudah Be Pom dan Es Pe Ef 50 Yu Vi!"
+
+    monkeypatch.setenv("TTS_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "gem_test_key")
+    monkeypatch.setattr(flow_runner.config, "GEMINI_TTS_VOICE", "Kore")
+
+    captured_payloads = []
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "inlineData": {
+                                        "mimeType": "audio/L16;codec=pcm;rate=24000",
+                                        "data": base64.b64encode(b"\x00\x01" * 16).decode("ascii"),
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    def fake_post(url, params=None, headers=None, json=None, timeout=60):
+        captured_payloads.append((url, params, json))
+        return FakeResp()
+
+    ffmpeg_cmds = []
+
+    def fake_run(cmd, **kw):
+        ffmpeg_cmds.append(cmd)
+        Path(cmd[-1]).write_bytes(b"ID3mp3data")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(flow_runner.httpx, "post", fake_post)
+    monkeypatch.setattr(flow_runner.subprocess, "run", fake_run)
+
+    out = tmp_path / "vo.mp3"
+    res = flow_runner.synthesize_voiceover("Cek BPOM sekarang!", out)
+
+    assert res == out
+    assert out.read_bytes() == b"ID3mp3data"
+    assert len(captured_payloads) == 1
+    assert captured_payloads[0][2]["contents"][0]["parts"][0]["text"] == "Cek Be Pom sekarang!"
+    assert "Bacakan" not in captured_payloads[0][2]["contents"][0]["parts"][0]["text"]
+    assert captured_payloads[0][2]["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Kore"
+    assert len(ffmpeg_cmds) == 1
+    assert "s16le" in ffmpeg_cmds[0]
+    assert not out.with_suffix(".pcm").exists()
+
+
+def test_burn_timed_texts_builds_between_filters(tmp_path, monkeypatch):
+    import subprocess
+    from pathlib import Path
+
+    vid = tmp_path / "clip.mp4"
+    out = tmp_path / "out.mp4"
+    vid.write_bytes(b"v")
+
+    cmds = []
+
+    def fake_run(cmd, **kw):
+        cmds.append(cmd)
+        Path(cmd[-1]).write_bytes(b"burned")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(flow_runner.subprocess, "run", fake_run)
+    flow_runner.burn_timed_texts(
+        vid,
+        [(0.0, 3.5, "Hook Promo!"), (3.5, 8.0, "Klik Keranjang Kuning")],
+        out,
+    )
+    assert len(cmds) == 1
+    vf = cmds[0][cmds[0].index("-vf") + 1]
+    assert "enable='between(t,0.00,3.50)'" in vf
+    assert "enable='between(t,3.50,8.00)'" in vf
+    assert out.read_bytes() == b"burned"
+
+
+def test_stage_hero_image_and_omni_flash_single_clip_pipeline(tmp_path, monkeypatch):
+    import subprocess
+    from pathlib import Path
+    import config
+    import services
+
+    monkeypatch.setattr(config, "IMAGES_DIR", tmp_path / "images")
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+    monkeypatch.setattr(config, "FLOW_BURN_TEXT", True)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+
+    img_dir = config.IMAGES_DIR / "9"
+    img_dir.mkdir(parents=True)
+    hero = img_dir / "01.jpg"
+    hero.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 30)
+
+    dl_dir = tmp_path / "home" / "Downloads" / "bot_affiliate_p9_v1"
+    dl_dir.mkdir(parents=True)
+
+    monkeypatch.setattr(flow_runner, "check_flow_status", lambda: {"installed": True, "connected": True})
+    monkeypatch.setattr(
+        services,
+        "get_prompt",
+        lambda pid, version=None, db_path=None: {
+            "version": 1,
+            "plan": {
+                "total_duration_sec": 15,
+                "has_voiceover": True,
+                "voiceover_full": "Kaos santai lagi promo, cek keranjang kuning!",
+                "scenes": [
+                    {"scene_no": 1, "duration_sec": 4, "visual_type": "product_photo", "reference_image": "01.jpg", "on_screen_text": "Lagi Promo!", "flow_prompt": {"subject": "White sweatshirt"}},
+                    {"scene_no": 2, "duration_sec": 6, "visual_type": "lifestyle", "on_screen_text": "Bahan Adem"},
+                    {"scene_no": 3, "duration_sec": 5, "visual_type": "lifestyle", "on_screen_text": "Klik Keranjang Kuning"},
+                ],
+            },
+        },
+    )
+    monkeypatch.setattr(services, "toggle_checklist", lambda *a, **kw: None)
+    monkeypatch.setattr(flow_runner, "extract_last_frame", lambda vid, out: out)
+    monkeypatch.setattr(flow_runner, "_get_media_duration", lambda p: 15.0)
+    monkeypatch.setattr(flow_runner, "burn_timed_texts", lambda v, items, o: (o.write_bytes(b"timed"), o)[1])
+    monkeypatch.setattr(flow_runner, "synthesize_voiceover", lambda txt, o: (o.write_bytes(b"mp3"), o)[1])
+    monkeypatch.setattr(flow_runner, "attach_voiceover_to_clip", lambda v, a, o: (o.write_bytes(b"final_vo"), o)[1])
+
+    cmds = []
+
+    def fake_run(cmd, **kw):
+        cmds.append(cmd)
+        if "flow-image-to-image" in cmd:
+            (dl_dir / "99 - staged.png").write_bytes(b"staged_png")
+        elif "flow-ingredients-to-video" in cmd:
+            (dl_dir / "1 - video.mp4").write_bytes(b"single_mp4")
+        return subprocess.CompletedProcess(cmd, 0, "00000000-0000-0000-0000-000000000010", "")
+
+    monkeypatch.setattr(flow_runner.subprocess, "run", fake_run)
+
+    res = flow_runner.render_video_plan_flow(product_id=9, version=1, model="omni-flash")
+    assert res["status"] == "completed"
+    assert res["scene_count"] == 1
+    assert any("flow-image-to-image" in c for c in cmds)
+    vid_cmds = [c for c in cmds if "flow-ingredients-to-video" in c]
+    assert len(vid_cmds) == 1
+    assert vid_cmds[0][vid_cmds[0].index("--duration") + 1] == "15"
+    assert vid_cmds[0][vid_cmds[0].index("--resolution") + 1] == "720p"
+    assert "staged_hero.png" in vid_cmds[0][vid_cmds[0].index("--image") + 1]
+    assert "generate 15s video" in vid_cmds[0][vid_cmds[0].index("--prompt") + 1]
+    assert "three seamless phases" in vid_cmds[0][vid_cmds[0].index("--prompt") + 1]

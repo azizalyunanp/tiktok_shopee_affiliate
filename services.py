@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import shutil
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -562,7 +562,8 @@ def list_scheduled_posts(
     db_path: Path | str | None = None,
 ) -> list[dict[str, Any]]:
     query = """
-        SELECT sp.*, p.name AS product_name, p.url AS product_url
+        SELECT sp.*, p.name AS product_name, p.url AS product_url,
+               (SELECT local_path FROM images img WHERE img.product_id = p.id ORDER BY position ASC LIMIT 1) AS thumbnail
         FROM scheduled_posts sp
         JOIN products p ON p.id = sp.product_id
         WHERE 1=1
@@ -665,6 +666,7 @@ def list_products_for_mass_schedule(db_path: Path | str | None = None) -> list[d
             "sold": p.get("sold"),
             "tiktok_product_id": p.get("tiktok_product_id"),
             "tiktok_link_title": p.get("tiktok_link_title"),
+            "thumbnail": p.get("thumbnail"),
             "video_count": len(videos),
             "has_video": has_video,
             "has_tiktok_id": has_tiktok_id,
@@ -747,11 +749,14 @@ def create_mass_schedule(
     }
 
 
-def execute_all_pending_schedules(db_path: Path | str | None = None) -> dict[str, Any]:
-    """Jalankan semua antrean berstatus pending secara berurutan ke TikTok Studio."""
+def _execute_schedules_by_status(
+    target_status: str, db_path: Path | str | None = None
+) -> dict[str, Any]:
+    """Jalankan semua antrean dengan status tertentu secara berurutan ke TikTok Studio."""
     with db_session(db_path) as conn:
         rows = conn.execute(
-            "SELECT id FROM scheduled_posts WHERE status = 'pending' ORDER BY scheduled_time ASC, id ASC"
+            "SELECT id FROM scheduled_posts WHERE status = ? ORDER BY scheduled_time ASC, id ASC",
+            (target_status,),
         ).fetchall()
 
     post_ids = [int(r["id"]) for r in rows]
@@ -766,6 +771,16 @@ def execute_all_pending_schedules(db_path: Path | str | None = None) -> dict[str
             failed += 1
 
     return {"total": len(post_ids), "succeeded": succeeded, "failed": failed}
+
+
+def execute_all_pending_schedules(db_path: Path | str | None = None) -> dict[str, Any]:
+    """Jalankan semua antrean berstatus pending secara berurutan ke TikTok Studio."""
+    return _execute_schedules_by_status("pending", db_path=db_path)
+
+
+def execute_all_failed_schedules(db_path: Path | str | None = None) -> dict[str, Any]:
+    """Jalankan ulang semua antrean berstatus failed secara berurutan ke TikTok Studio."""
+    return _execute_schedules_by_status("failed", db_path=db_path)
 
 
 def reschedule_post(
@@ -796,6 +811,48 @@ def reschedule_post(
     updated = get_scheduled_post(post_id, db_path=db_path)
     assert updated is not None
     return updated
+
+
+def reschedule_failed_posts(
+    start_time: str | None = None,
+    interval_minutes: int = 60,
+    db_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Jadwalkan ulang semua antrean berstatus failed menjadi pending dengan jeda berurutan."""
+    if interval_minutes < 1:
+        raise ValidationError("Jeda reschedule minimal 1 menit.")
+
+    if start_time and start_time.strip():
+        raw = start_time.strip().replace("T", " ")
+        try:
+            base_dt = datetime.strptime(raw[:16], "%Y-%m-%d %H:%M")
+        except ValueError as e:
+            raise ValidationError("Format waktu mulai harus YYYY-MM-DD HH:MM.") from e
+    else:
+        base_dt = (datetime.now() + timedelta(hours=1)).replace(second=0, microsecond=0)
+        if base_dt.minute % 5 != 0:
+            base_dt += timedelta(minutes=5 - (base_dt.minute % 5))
+
+    with db_session(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id FROM scheduled_posts WHERE status = 'failed' ORDER BY scheduled_time ASC, id ASC"
+        ).fetchall()
+        post_ids = [int(r["id"]) for r in rows]
+        if not post_ids:
+            return {"count": 0, "post_ids": []}
+
+        for idx, pid in enumerate(post_ids):
+            slot_dt = base_dt + timedelta(minutes=idx * interval_minutes)
+            conn.execute(
+                """
+                UPDATE scheduled_posts
+                SET scheduled_time = ?, status = 'pending', result_message = NULL, executed_at = NULL
+                WHERE id = ? AND status = 'failed'
+                """,
+                (slot_dt.strftime("%Y-%m-%d %H:%M"), pid),
+            )
+
+    return {"count": len(post_ids), "post_ids": post_ids}
 
 
 def bulk_delete_scheduled_posts(
@@ -861,6 +918,47 @@ def set_primary_image(
 
     shutil.rmtree(config.VIDEOS_DIR / str(product_id) / "_ref_cache", ignore_errors=True)
     return first_path.name
+
+
+def remove_image_background(
+    product_id: int, filename: str, db_path: Path | str | None = None
+) -> str:
+    """Hapus background foto produk menggunakan rembg lalu komposit ke latar putih polos."""
+    import io
+    import shutil
+
+    safe_name = Path(filename).name
+    if not safe_name or safe_name != filename:
+        raise ValidationError("Nama file gambar tidak valid.")
+
+    prod = get_product(product_id, db_path=db_path)
+    if not prod:
+        raise ValidationError(f"Produk #{product_id} tidak ditemukan.")
+
+    prod_dir = (config.IMAGES_DIR / str(product_id)).resolve()
+    target_path = (prod_dir / safe_name).resolve()
+    if not target_path.exists() or target_path.parent != prod_dir:
+        raise ValidationError(f"File gambar {safe_name} tidak ditemukan.")
+
+    try:
+        from PIL import Image
+        from rembg import remove
+    except ImportError as e:
+        raise ValidationError(f"Library rembg/Pillow belum terpasang: {e}")
+
+    raw_bytes = target_path.read_bytes()
+    cutout_bytes = remove(raw_bytes)
+    rgba = Image.open(io.BytesIO(cutout_bytes)).convert("RGBA")
+    white_bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+    composited = Image.alpha_composite(white_bg, rgba).convert("RGB")
+
+    ext = target_path.suffix.lower()
+    fmt = "PNG" if ext == ".png" else ("WEBP" if ext == ".webp" else "JPEG")
+    save_kwargs = {"quality": 95} if fmt in ("JPEG", "WEBP") else {}
+    composited.save(target_path, format=fmt, **save_kwargs)
+
+    shutil.rmtree(config.VIDEOS_DIR / str(product_id) / "_ref_cache", ignore_errors=True)
+    return target_path.name
 
 
 def update_scene_reference_image(

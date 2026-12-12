@@ -24,6 +24,11 @@
       ✓ Foto utama berhasil diperbarui.
     </div>
   {% endif %}
+  {% if bg_removed %}
+    <div style="margin:8px 0 12px; padding:8px 12px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:6px; color:#166534; font-size:0.85rem;">
+      ✓ Background foto berhasil dihapus (latar putih polos).
+    </div>
+  {% endif %}
   <div class="grid-gallery">
     {% for img in product.images %}
       {% set fname = img.local_path.replace('\\', '/').split('/')[-1] %}
@@ -40,6 +45,10 @@
             <button type="submit" class="btn btn-secondary btn-sm" style="font-size:0.68rem; padding:2px 6px;">Jadikan Utama</button>
           </form>
         {% endif %}
+        <form method="post" action="/products/{{ product.id }}/images/remove-bg" style="margin:0;">
+          <input type="hidden" name="filename" value="{{ fname }}">
+          <button type="submit" class="btn btn-secondary btn-sm" style="font-size:0.66rem; padding:2px 6px;" title="Hapus background poster menjadi putih polos" onclick="this.disabled=true;this.textContent='Memproses...';this.form.submit();">🪄 Hapus BG</button>
+        </form>
       </div>
     {% else %}
       <p style="font-size:0.875rem; color:var(--text-muted);">Belum ada foto tersimpan.</p>
@@ -101,15 +110,15 @@
       <div class="form-group" style="flex:1;">
         <label for="style">Gaya Narasi</label>
         <select name="style" id="style" class="form-control">
-          <option value="storytelling" selected>Storytelling (Hook Cerita)</option>
-          <option value="hard_selling">Hard Selling (Jurus Emak-Emak / Harga Coret)</option>
+          <option value="hard_selling" selected>Hard Selling (Jurus Emak-Emak / Promo)</option>
+          <option value="storytelling">Storytelling (Hook Cerita)</option>
           <option value="santai">Santai</option>
           <option value="informatif">Informatif</option>
         </select>
       </div>
       <div class="form-group" style="flex:1;">
         <label for="duration">Target Total Durasi (Detik)</label>
-        <input type="number" name="duration" id="duration" class="form-control" value="24" min="10" max="60">
+        <input type="number" name="duration" id="duration" class="form-control" value="15" min="10" max="60">
       </div>
     </div>
     <div style="margin-bottom:14px; display:flex; flex-direction:column; gap:8px;">

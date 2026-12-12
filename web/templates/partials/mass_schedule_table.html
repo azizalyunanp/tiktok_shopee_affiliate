@@ -15,7 +15,12 @@
     <table style="width:100%; border-collapse:collapse;">
       <thead>
         <tr style="border-bottom:2px solid var(--border); text-align:left; background:#f8fafc;">
-          <th style="padding:7px 6px; width:32px; font-size:0.78rem;">☑</th>
+          <th style="padding:7px 6px; width:32px; font-size:0.78rem;">
+            <input type="checkbox"
+                   id="mass-select-all"
+                   title="Pilih / Batal pilih semua siap"
+                   onclick="document.querySelectorAll('.mass-prod-cb:not(:disabled)').forEach(c => c.checked = this.checked);">
+          </th>
           <th style="padding:7px 6px; font-size:0.78rem;">Produk &amp; Kesiapan</th>
           <th style="padding:7px 6px; font-size:0.78rem;">TikTok ID</th>
           <th style="padding:7px 6px; font-size:0.78rem;">Jam Tayang (YYYY-MM-DD HH:MM)</th>
@@ -36,13 +41,24 @@
                      {% if not p.ready %}disabled{% endif %}>
             </td>
             <td style="padding:8px 6px;">
-              <a href="/products/{{ p.id }}" style="font-weight:600; color:var(--text); text-decoration:none;">#{{ p.id }} {{ p.name[:55] }}{% if p.name|length > 55 %}…{% endif %}</a>
-              <div style="margin-top:3px;">
-                {% if p.ready %}
-                  <span class="badge" style="background:#dcfce7; color:#166534; font-size:0.7rem;">✓ {{ p.video_count }} video siap</span>
+              <div style="display:flex; align-items:center; gap:8px;">
+                {% if p.thumbnail %}
+                  <a href="/images/{{ p.id }}/{{ p.thumbnail.split('/')[-1] }}" target="_blank" rel="noopener noreferrer" title="Lihat gambar produk" style="flex-shrink:0;">
+                    <img src="/images/{{ p.id }}/{{ p.thumbnail.split('/')[-1] }}" class="thumbnail-sm" alt="Foto" style="width:40px; height:40px; display:block;">
+                  </a>
                 {% else %}
-                  <span class="badge" style="background:#fef3c7; color:#92400e; font-size:0.7rem;">⚠ {{ p.reason }}</span>
+                  <div class="thumbnail-sm" style="width:40px; height:40px; flex-shrink:0; display:flex; align-items:center; justify-content:center; font-size:0.65rem; color:#999;">No img</div>
                 {% endif %}
+                <div>
+                  <a href="/products/{{ p.id }}" style="font-weight:600; color:var(--text); text-decoration:none;">#{{ p.id }} {{ p.name[:55] }}{% if p.name|length > 55 %}…{% endif %}</a>
+                  <div style="margin-top:3px;">
+                    {% if p.ready %}
+                      <span class="badge" style="background:#dcfce7; color:#166534; font-size:0.7rem;">✓ {{ p.video_count }} video siap</span>
+                    {% else %}
+                      <span class="badge" style="background:#fef3c7; color:#92400e; font-size:0.7rem;">⚠ {{ p.reason }}</span>
+                    {% endif %}
+                  </div>
+                </div>
               </div>
             </td>
             <td style="padding:8px 6px; font-size:0.78rem;">

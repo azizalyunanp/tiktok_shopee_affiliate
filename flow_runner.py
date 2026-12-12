@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import textwrap
@@ -119,7 +120,11 @@ def format_flow_prompt_text(flow_prompt: Any) -> str:
     if style:
         parts.append(f"Style: {style}")
 
-    parts.append("100% faceless, no human faces visible, clear view of product, no fingers obscuring label, cinematic 9:16 vertical video.")
+    parts.append(
+        "100% faceless, no human faces visible, clear view of physical product only, "
+        "no external promo banners, no infographic text, no marketing badges or collage boxes from reference image, "
+        "no fingers obscuring label, cinematic 9:16 vertical video."
+    )
     return ". ".join(p.rstrip(". ") for p in parts if p)
 
 
@@ -363,6 +368,8 @@ def build_scene_args(
             model,
             "--aspect-ratio",
             "9:16",
+            "--resolution",
+            "720p",
             "--duration",
             str(duration),
             "--index",
@@ -383,6 +390,8 @@ def build_scene_args(
             model,
             "--aspect-ratio",
             "9:16",
+            "--resolution",
+            "720p",
             "--duration",
             str(duration),
             "--index",
@@ -456,6 +465,184 @@ def burn_scene_text(video_path: Path, text: str, output_path: Path) -> Path:
         text_file.unlink(missing_ok=True)
 
 
+def burn_timed_texts(
+    video_path: Path,
+    timed_items: list[tuple[float, float, str]],
+    output_path: Path,
+) -> Path:
+    """Bakar beberapa on_screen_text bergantian sesuai rentang waktu (start, end, text) dalam 1 pass."""
+    clean_items = [(s, e, " ".join(t.split())) for s, e, t in timed_items if " ".join(t.split())]
+    if not clean_items:
+        shutil.copy2(video_path, output_path)
+        return output_path
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    font_opt = ""
+    for fp in _FONT_CANDIDATES:
+        if fp.exists():
+            font_opt = f"fontfile='{_escape_ffmpeg_path(fp)}':"
+            break
+
+    tmp_files: list[Path] = []
+    filters: list[str] = []
+    try:
+        for i, (start_s, end_s, txt) in enumerate(clean_items):
+            tf = output_path.with_name(f"{output_path.stem}_t{i}.txt")
+            tf.write_text(textwrap.fill(txt, width=28), encoding="utf-8")
+            tmp_files.append(tf)
+            filters.append(
+                f"drawtext={font_opt}"
+                f"textfile='{_escape_ffmpeg_path(tf)}':"
+                "text_align=center:fontcolor=white:fontsize=h*0.032:"
+                "box=1:boxcolor=black@0.6:boxborderw=12:"
+                "x=(w-text_w)/2:y=h*0.76-text_h/2:line_spacing=8:"
+                f"enable='between(t,{start_s:.2f},{end_s:.2f})'"
+            )
+
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(video_path),
+            "-vf",
+            ",".join(filters),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-crf",
+            "20",
+            "-c:a",
+            "copy",
+            str(output_path),
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        if proc.returncode == 0 and output_path.exists() and output_path.stat().st_size > 0:
+            return output_path
+        raise GenerationError(f"ffmpeg timed drawtext gagal: {proc.stderr.strip()}")
+    finally:
+        for tf in tmp_files:
+            tf.unlink(missing_ok=True)
+
+
+def stage_hero_image(
+    hero_path: Path,
+    product_id: int,
+    version: int,
+    scene1_prompt: Any,
+    folder_name: str,
+    downloads_dir: Path,
+    progress_cb: Callable[[str], None] | None = None,
+) -> Path:
+    """Tahap 1 (2-Stage): bersihkan & posisikan produk rapi di 9:16 via flow-image-to-image (nano-banana-2)."""
+    target_dir = config.VIDEOS_DIR / str(product_id) / f"v{version}"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for ext in (".png", ".jpg", ".jpeg", ".webp"):
+        cached = target_dir / f"staged_hero{ext}"
+        if cached.exists() and cached.stat().st_size > 0:
+            return cached
+
+    subject = ""
+    setting = ""
+    if isinstance(scene1_prompt, dict):
+        subject = str(scene1_prompt.get("subject") or "").strip()
+        setting = str(scene1_prompt.get("environment") or "").strip()
+
+    staging_prompt = (
+        f"Isolate ONLY the physical product from the reference image ({subject or 'the product'}), "
+        "preserving its exact shape, fabric/material texture, colors, print, and brand label on the product itself. "
+        "Remove any store logo watermark in corners, promotional text, price badges, or collage frames. "
+        "Stage the product neatly and naturally in a clean 9:16 vertical commercial aesthetic "
+        f"({setting or 'minimalist bright modern room, soft natural daylight'}): "
+        "if it is clothing/shirt/outerwear, match the natural presentation of the reference photo cleanly "
+        "(if folded or flat-lay, spread it completely flat and smooth without messy wrinkles on a clean light wooden tabletop or neutral surface; "
+        "if already on a hanger, display it neatly on a minimalist wooden hanger; "
+        "if worn by a person, frame cleanly neck-down without any head or face); "
+        "if it is a bottle/skincare/gadget, place it upright on a clean aesthetic surface. "
+        "Photorealistic 9:16 vertical product photography, no human faces."
+    )
+
+    msg = "Tahap 1/2: Menata ulang foto produk 9:16 yang bersih (nano-banana-2)..."
+    logger.info(msg)
+    if progress_cb:
+        progress_cb(msg)
+
+    before_imgs = set(downloads_dir.glob("*")) if downloads_dir.exists() else set()
+    args = [
+        "flow-auto",
+        "generate",
+        "create",
+        "flow-image-to-image",
+        "--prompt",
+        staging_prompt,
+        "--image",
+        str(hero_path),
+        "--model",
+        "nano-banana-2",
+        "--aspect-ratio",
+        "9:16",
+        "--index",
+        "99",
+        "--folder",
+        folder_name,
+    ]
+    try:
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=60)
+        if proc.returncode != 0:
+            logger.warning("Gagal submit staging image, pakai foto asli: %s", proc.stderr[:200])
+            return hero_path
+
+        wait_start = time.time()
+        found_img: Path | None = None
+        while time.time() - wait_start < 180:
+            if downloads_dir.exists():
+                imgs = sorted(
+                    p for p in downloads_dir.iterdir()
+                    if p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"} and p.stat().st_size > 0
+                )
+                tagged = [p for p in imgs if p.name.startswith("99 -") or p.name.startswith("image_99")]
+                if tagged:
+                    found_img = tagged[-1]
+                    break
+                new_imgs = [p for p in imgs if p not in before_imgs]
+                if new_imgs:
+                    found_img = new_imgs[-1]
+                    break
+            time.sleep(3)
+
+        if found_img:
+            dest = target_dir / f"staged_hero{found_img.suffix.lower()}"
+            shutil.copy2(found_img, dest)
+            logger.info("Staging foto produk selesai: %s", dest.name)
+            return dest
+        logger.warning("Timeout staging foto produk, lanjut pakai foto asli.")
+    except Exception as e:
+        logger.warning("Error staging foto produk, lanjut pakai foto asli: %s", e)
+    return hero_path
+
+
+def build_single_clip_prompt(plan: dict[str, Any], duration_sec: int = 15) -> str:
+    """Gabungkan plan multi-scene menjadi satu instruksi video utuh kontinu untuk omni-flash."""
+    scenes = plan.get("scenes") or []
+    s1_fp = scenes[0].get("flow_prompt", {}) if scenes else {}
+    subject = s1_fp.get("subject", "") if isinstance(s1_fp, dict) else ""
+    env = s1_fp.get("environment", "") if isinstance(s1_fp, dict) else ""
+    lighting = s1_fp.get("lighting", "") if isinstance(s1_fp, dict) else ""
+    style = s1_fp.get("style", "") if isinstance(s1_fp, dict) else ""
+    dur = max(3, min(15, int(duration_sec or 15)))
+
+    parts = [
+        "Preserve the exact physical product, colors, print, and label from the staged reference image unchanged.",
+        subject or "Product showcase.",
+        f"Setting: {env}" if env else "",
+        f"Lighting: {lighting}" if lighting else "",
+        f"Style: {style}" if style else "",
+        "Camera & Motion: Smooth continuous single-take 9:16 vertical commercial video in three seamless phases — start with a slow gentle push-in revealing the full product, glide into a smooth macro pan highlighting fabric texture, stitching, and label details, and finish with a gentle pull-back while soft warm sunlight shadows drift naturally across the surface. Steady fluid motion, no sudden cuts, no jerky jumps, no morphing of product details",
+        f"100% faceless, no human faces visible, no external promo banners, no infographic text, cinematic 720p 9:16 vertical video, generate {dur}s video",
+    ]
+    return ". ".join(p.rstrip(". ") for p in parts if p)
+
+
 def synthesize_voiceover_elevenlabs(
     text: str,
     output_path: Path,
@@ -489,6 +676,117 @@ def synthesize_voiceover_elevenlabs(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_bytes(resp.content)
     return output_path
+
+
+def _normalize_indonesian_tts_text(text: str) -> str:
+    """Rapikan singkatan umum agar pelafalan Indonesia pada Gemini TTS tetap natural."""
+    out = " ".join(text.split())
+    replacements = {
+        r"\bBPOM\b": "Be Pom",
+        r"\bSPF\b": "Es Pe Ef",
+        r"\bUV\b": "Yu Vi",
+        r"\bTWS\b": "Te We Es",
+        r"\bLED\b": "El I Di",
+    }
+    for pat, repl in replacements.items():
+        out = re.sub(pat, repl, out)
+    return out
+
+
+def synthesize_voiceover_gemini(
+    text: str,
+    output_path: Path,
+    voice_name: str | None = None,
+    model_id: str | None = None,
+) -> Path:
+    """Generate audio MP3 voiceover Bahasa Indonesia via Google AI Studio (Gemini TTS REST API)."""
+    import base64
+
+    cleaned = _normalize_indonesian_tts_text(text)
+    if not cleaned:
+        raise ValidationError("Teks voiceover kosong.")
+
+    api_key = config.get_gemini_api_key()
+    vname = (voice_name or config.GEMINI_TTS_VOICE).strip() or "Kore"
+    mid = (model_id or config.GEMINI_TTS_MODEL).strip() or "gemini-2.5-flash-preview-tts"
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent"
+    resp = httpx.post(
+        url,
+        params={"key": api_key},
+        headers={"Content-Type": "application/json"},
+        json={
+            "contents": [
+                {
+                    "parts": [
+                        {
+                            "text": cleaned,
+                        }
+                    ]
+                }
+            ],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "languageCode": "id-ID",
+                    "voiceConfig": {
+                        "prebuiltVoiceConfig": {"voiceName": vname},
+                    }
+                },
+            },
+        },
+        timeout=60,
+    )
+    if resp.status_code != 200:
+        raise GenerationError(f"Gemini TTS gagal ({resp.status_code}): {resp.text[:300]}")
+
+    data = resp.json()
+    try:
+        part = data["candidates"][0]["content"]["parts"][0]["inlineData"]
+        audio_bytes = base64.b64decode(part["data"])
+        mime_type = str(part.get("mimeType") or "").lower()
+    except (KeyError, IndexError, TypeError, ValueError) as e:
+        raise GenerationError(f"Respons audio Gemini TTS tidak valid: {e}")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    if "mp3" in mime_type or "mpeg" in mime_type:
+        output_path.write_bytes(audio_bytes)
+        return output_path
+
+    # Gemini TTS mengembalikan raw PCM s16le 24kHz mono -> konversi ke MP3
+    pcm_path = output_path.with_suffix(".pcm")
+    pcm_path.write_bytes(audio_bytes)
+    try:
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "s16le",
+            "-ar",
+            "24000",
+            "-ac",
+            "1",
+            "-i",
+            str(pcm_path),
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "128k",
+            str(output_path),
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        if proc.returncode == 0 and output_path.exists() and output_path.stat().st_size > 0:
+            return output_path
+        raise GenerationError(f"Konversi PCM Gemini TTS ke MP3 gagal: {proc.stderr.strip()}")
+    finally:
+        pcm_path.unlink(missing_ok=True)
+
+
+def synthesize_voiceover(text: str, output_path: Path) -> Path:
+    """Pilih penyedia TTS aktif (elevenlabs atau gemini) berdasarkan config."""
+    if config.get_tts_provider() == "gemini":
+        return synthesize_voiceover_gemini(text, output_path)
+    return synthesize_voiceover_elevenlabs(text, output_path)
 
 
 def _has_audio_stream(path: Path) -> bool:
@@ -531,6 +829,37 @@ def _get_media_duration(path: Path) -> float:
         except ValueError:
             pass
     return 0.0
+
+
+def _get_video_fps(path: Path, default: int = 30) -> int:
+    """Ambil FPS asli video via ffprobe agar merge tidak memicu judder konversi FPS."""
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=r_frame_rate",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        str(path),
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        if proc.returncode == 0 and proc.stdout.strip():
+            raw = proc.stdout.strip().splitlines()[0]
+            if "/" in raw:
+                num, den = raw.split("/", 1)
+                val = float(num) / max(1.0, float(den))
+            else:
+                val = float(raw)
+            fps = int(round(val))
+            if 12 <= fps <= 60:
+                return fps
+    except Exception:
+        pass
+    return default
 
 
 def attach_voiceover_to_clip(video_path: Path, audio_path: Path, output_path: Path) -> Path:
@@ -601,10 +930,14 @@ def merge_scene_videos(
     burned_dir = output_path.parent / "_burned_tmp"
     clips_to_merge: list[Path] = []
 
+    tts_provider = config.get_tts_provider()
     use_voiceover = bool(scene_voiceovers and any((v or "").strip() for v in scene_voiceovers))
     if use_voiceover:
         try:
-            config.get_elevenlabs_api_key()
+            if tts_provider == "gemini":
+                config.get_gemini_api_key()
+            else:
+                config.get_elevenlabs_api_key()
         except ValueError as e:
             logger.warning("Mode voiceover dilewati: %s", e)
             use_voiceover = False
@@ -630,7 +963,7 @@ def merge_scene_videos(
                         mp3_path = burned_dir / f"vo_{idx:02d}.mp3"
                         vo_clip = burned_dir / f"vo_{idx:02d}.mp4"
                         try:
-                            synthesize_voiceover_elevenlabs(vo_txt, mp3_path)
+                            synthesize_voiceover(vo_txt, mp3_path)
                             cur_clip = attach_voiceover_to_clip(cur_clip, mp3_path, vo_clip)
                         except Exception as e:
                             logger.warning("Gagal tambah voiceover di scene #%s: %s", idx + 1, e)
@@ -647,6 +980,7 @@ def merge_scene_videos(
         has_audio_flags = [_has_audio_stream(vp) for vp in clips_to_merge]
         any_audio = any(has_audio_flags)
         durations = [max(0.8, _get_media_duration(vp) or 5.0) for vp in clips_to_merge]
+        target_fps = _get_video_fps(clips_to_merge[0], default=30)
         fade = min(0.3, min(durations) * 0.4)
 
         filter_parts: list[str] = []
@@ -654,7 +988,7 @@ def merge_scene_videos(
         for idx, vp in enumerate(clips_to_merge):
             ffmpeg_inputs.extend(["-i", str(vp)])
             filter_parts.append(
-                f"[{idx}:v]fps=30,scale=720:1280:force_original_aspect_ratio=decrease,"
+                f"[{idx}:v]fps={target_fps},scale=720:1280:force_original_aspect_ratio=decrease,"
                 f"pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[v{idx}]"
             )
             if any_audio:
@@ -769,11 +1103,14 @@ def render_video_plan_flow(
     if force:
         for old_mp4 in target_dir.glob("*.mp4"):
             old_mp4.unlink(missing_ok=True)
+        for old_staged in target_dir.glob("staged_hero.*"):
+            old_staged.unlink(missing_ok=True)
         for old_frame in frames_dir.glob("*.jpg"):
             old_frame.unlink(missing_ok=True)
         if downloads_dir.exists():
-            for old_dl in downloads_dir.glob("*.mp4"):
-                old_dl.unlink(missing_ok=True)
+            for old_dl in downloads_dir.glob("*"):
+                if old_dl.is_file():
+                    old_dl.unlink(missing_ok=True)
 
     completed_scene_paths: list[Path] = []
     prev_last_frame: Path | None = None
@@ -782,7 +1119,33 @@ def render_video_plan_flow(
     if hero_image_path and _needs_neck_down_crop(scenes[0].get("flow_prompt", "")):
         hero_image_path = _crop_neck_down_image(hero_image_path, product_id)
 
-    for idx, sc in enumerate(scenes, start=1):
+    use_single_clip = model == "omni-flash" and not (target_dir / "scene_02.mp4").exists()
+    if hero_image_path and not (target_dir / "scene_01.mp4").exists():
+        hero_image_path = stage_hero_image(
+            hero_image_path,
+            product_id=product_id,
+            version=ver,
+            scene1_prompt=scenes[0].get("flow_prompt", {}),
+            folder_name=folder_name,
+            downloads_dir=downloads_dir,
+            progress_cb=progress_cb,
+        )
+
+    if use_single_clip:
+        total_dur = max(3, min(15, int(plan.get("total_duration_sec") or 15)))
+        scenes_to_render = [
+            {
+                "scene_no": 1,
+                "duration_sec": total_dur,
+                "visual_type": "product_photo" if hero_image_path else "ai_clip",
+                "reference_image": scene1_ref,
+                "flow_prompt": build_single_clip_prompt(plan, duration_sec=total_dur),
+            }
+        ]
+    else:
+        scenes_to_render = scenes
+
+    for idx, sc in enumerate(scenes_to_render, start=1):
         scene_no = sc.get("scene_no", idx)
         dest_video = target_dir / f"scene_{scene_no:02d}.mp4"
         next_frame_path = frames_dir / f"last_frame_s{scene_no}.jpg"
@@ -800,7 +1163,7 @@ def render_video_plan_flow(
                 prev_last_frame = None
             continue
 
-        chain_img = prev_last_frame if idx > 1 else None
+        chain_img = prev_last_frame if idx > 1 else (hero_image_path if use_single_clip else None)
         msg = (
             f"Memproses Scene #{scene_no} (Last-Frame Anchor + Hero {scene1_ref or 'utama'})..."
             if chain_img
@@ -893,23 +1256,70 @@ def render_video_plan_flow(
 
     # 6. Gabungkan seluruh scene menjadi satu video final (+ burn on_screen_text & voiceover jika aktif)
     final_merged = target_dir / "final.mp4"
-    scene_texts = [sc.get("on_screen_text") for sc in scenes]
     has_vo = bool(plan.get("has_voiceover"))
-    scene_voiceovers = [sc.get("voiceover") for sc in scenes] if has_vo else None
-    try:
-        merge_scene_videos(
-            completed_scene_paths,
-            final_merged,
-            scene_texts=scene_texts,
-            scene_voiceovers=scene_voiceovers,
-        )
-    except Exception as e:
-        logger.warning("Gagal merge otomatis: %s", e)
-        final_merged = completed_scene_paths[0]
+    if use_single_clip and len(completed_scene_paths) == 1:
+        single_clip = completed_scene_paths[0]
+        tmp_dir = target_dir / "_single_tmp"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            cur_clip = single_clip
+            if config.FLOW_BURN_TEXT:
+                clip_dur = _get_media_duration(single_clip) or float(max(3, min(15, int(plan.get("total_duration_sec") or 15))))
+                sum_planned = sum(max(1, int(s.get("duration_sec") or 4)) for s in scenes)
+                timed_items: list[tuple[float, float, str]] = []
+                cur_t = 0.0
+                for s in scenes:
+                    s_dur = max(1, int(s.get("duration_sec") or 4))
+                    span = (s_dur / sum_planned) * clip_dur
+                    txt = str(s.get("on_screen_text") or "").strip()
+                    if txt:
+                        timed_items.append((cur_t, min(clip_dur, cur_t + span), txt))
+                    cur_t += span
+                if timed_items:
+                    burned_out = tmp_dir / "burned_single.mp4"
+                    try:
+                        cur_clip = burn_timed_texts(cur_clip, timed_items, burned_out)
+                    except Exception as e:
+                        logger.warning("Gagal burn timed text single-clip: %s", e)
+
+            if has_vo:
+                vo_full = " ".join(str(plan.get("voiceover_full") or "").split())
+                if not vo_full:
+                    vo_full = " ".join(str(s.get("voiceover") or "").strip() for s in scenes if s.get("voiceover"))
+                if vo_full:
+                    mp3_path = tmp_dir / "vo_full.mp3"
+                    vo_out = tmp_dir / "vo_single.mp4"
+                    try:
+                        synthesize_voiceover(vo_full, mp3_path)
+                        cur_clip = attach_voiceover_to_clip(cur_clip, mp3_path, vo_out)
+                    except Exception as e:
+                        logger.warning("Gagal pasang voiceover single-clip: %s", e)
+
+            shutil.copy2(cur_clip, final_merged)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+    else:
+        scene_texts = [sc.get("on_screen_text") for sc in scenes]
+        scene_voiceovers = [sc.get("voiceover") for sc in scenes] if has_vo else None
+        try:
+            merge_scene_videos(
+                completed_scene_paths,
+                final_merged,
+                scene_texts=scene_texts,
+                scene_voiceovers=scene_voiceovers,
+            )
+        except Exception as e:
+            logger.warning("Gagal merge otomatis: %s", e)
+            final_merged = completed_scene_paths[0]
 
     # 7. Update checklist status (centang klip & voiceover otomatis)
     services.toggle_checklist(product_id, "clips", True, db_path=db_path)
-    if has_vo and os.getenv("ELEVENLABS_API_KEY", "").strip():
+    has_tts_key = (
+        bool(os.getenv("GEMINI_API_KEY", "").strip())
+        if config.get_tts_provider() == "gemini"
+        else bool(os.getenv("ELEVENLABS_API_KEY", "").strip())
+    )
+    if has_vo and has_tts_key:
         services.toggle_checklist(product_id, "voiceover", True, db_path=db_path)
 
     return {

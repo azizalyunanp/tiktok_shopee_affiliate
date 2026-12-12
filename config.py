@@ -31,6 +31,9 @@ TIKTOK_CHROME_CDP_URL = os.getenv("TIKTOK_CHROME_CDP_URL", "").strip()
 FLOW_BURN_TEXT = os.getenv("FLOW_BURN_TEXT", "1").strip().lower() in ("1", "true", "yes", "on")
 ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL").strip()
 ELEVENLABS_MODEL_ID = os.getenv("ELEVENLABS_MODEL_ID", "eleven_multilingual_v2").strip()
+TTS_PROVIDER = os.getenv("TTS_PROVIDER", "elevenlabs").strip().lower()
+GEMINI_TTS_MODEL = os.getenv("GEMINI_TTS_MODEL", "gemini-2.5-flash-preview-tts").strip()
+GEMINI_TTS_VOICE = os.getenv("GEMINI_TTS_VOICE", "Kore").strip()
 
 
 def setup_logging() -> None:
@@ -77,3 +80,15 @@ def get_elevenlabs_api_key() -> str:
     if not key:
         raise ValueError("ELEVENLABS_API_KEY belum disetel. Isi di file .env untuk voiceover otomatis.")
     return key
+
+
+def get_gemini_api_key() -> str:
+    key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not key:
+        raise ValueError("GEMINI_API_KEY belum disetel. Isi di file .env untuk Gemini TTS.")
+    return key
+
+
+def get_tts_provider() -> str:
+    val = os.getenv("TTS_PROVIDER", TTS_PROVIDER).strip().lower()
+    return val if val in ("elevenlabs", "gemini") else "elevenlabs"

@@ -1,4 +1,13 @@
-{% if credits.ok %}
+{% if tts_provider == "gemini" %}
+  <div style="display:inline-flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:0.78rem; padding:4px 9px; border-radius:6px; background:#f8fafc; border:1px solid var(--border); color:#334155;">
+    <span>🎙️ <strong>TTS Aktif:</strong> Gemini ({{ gemini_voice }} · {{ gemini_model }})</span>
+    {% if gemini_ready %}
+      <span class="badge" style="background:#dcfce7; color:#166534; font-size:0.72rem;">✓ API Key Siap</span>
+    {% else %}
+      <span class="badge" style="background:#fee2e2; color:#991b1b; font-size:0.72rem;">⚠ GEMINI_API_KEY belum diisi</span>
+    {% endif %}
+  </div>
+{% elif credits.ok %}
   <div style="display:inline-flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:0.78rem; padding:4px 9px; border-radius:6px; background:#f8fafc; border:1px solid var(--border); color:#334155;">
     <span>🎙️ <strong>Sisa Credit ElevenLabs:</strong> {{ "{:,}".format(credits.remaining) }} / {{ "{:,}".format(credits.limit) }} ({{ credits.tier }})</span>
     {% if estimated > 0 %}

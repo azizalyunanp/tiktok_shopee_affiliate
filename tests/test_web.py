@@ -438,6 +438,7 @@ def test_mass_schedule_ai_recommend_and_create(client, monkeypatch, tmp_path):
 def test_elevenlabs_credits_endpoint(client, monkeypatch):
     import flow_runner
 
+    monkeypatch.setenv("TTS_PROVIDER", "elevenlabs")
     monkeypatch.setattr(
         flow_runner,
         "get_elevenlabs_credits",
@@ -451,6 +452,13 @@ def test_elevenlabs_credits_endpoint(client, monkeypatch):
     res_low = client.get("/elevenlabs/credits?estimated=250")
     assert res_low.status_code == 200
     assert "Kurang dari estimasi (250 credit)" in res_low.text
+
+    monkeypatch.setenv("TTS_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "gem_123")
+    res_gem = client.get("/elevenlabs/credits?estimated=50")
+    assert res_gem.status_code == 200
+    assert "TTS Aktif:" in res_gem.text
+    assert "API Key Siap" in res_gem.text
 
 
 def test_delete_product_endpoint(client, monkeypatch, tmp_path):
@@ -688,6 +696,56 @@ def test_reschedule_and_bulk_delete_endpoints(client, tmp_path):
     assert services.get_scheduled_post(p2) is None
 
 
+def test_web_remove_image_background(client, tmp_path, monkeypatch):
+    import io
+    import sys
+    import types
+    from PIL import Image
+
+    monkeypatch.setattr(config, "IMAGES_DIR", tmp_path / "images")
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+
+    src = tmp_path / "poster.jpg"
+    Image.new("RGB", (20, 20), (120, 10, 10)).save(src, format="JPEG")
+
+    prod_id = services.add_manual_product({"name": "Parfum Poster"}, [src])
+    prod = services.get_product(prod_id)
+    fname = Path(prod["images"][0]["local_path"]).name
+
+    ref_cache = config.VIDEOS_DIR / str(prod_id) / "_ref_cache"
+    ref_cache.mkdir(parents=True)
+    (ref_cache / "stale.jpg").write_bytes(b"old")
+
+    # Mock rembg.remove returning an RGBA PNG with transparent corner and red center
+    rgba = Image.new("RGBA", (20, 20), (0, 0, 0, 0))
+    rgba.putpixel((10, 10), (200, 30, 30, 255))
+    buf = io.BytesIO()
+    rgba.save(buf, format="PNG")
+    fake_rembg = types.SimpleNamespace(remove=lambda _b: buf.getvalue())
+    monkeypatch.setitem(sys.modules, "rembg", fake_rembg)
+
+    res = client.post(
+        f"/products/{prod_id}/images/remove-bg",
+        data={"filename": fname},
+        follow_redirects=False,
+    )
+    assert res.status_code == 303
+    assert "bg_removed=1" in res.headers["location"]
+    assert not ref_cache.exists()
+
+    out_img = Image.open(config.IMAGES_DIR / str(prod_id) / fname)
+    # Corner (transparent in cutout) composited onto pure white
+    r, g, b = out_img.getpixel((0, 0))
+    assert r > 245 and g > 245 and b > 245
+
+    res_bad = client.post(
+        f"/products/{prod_id}/images/remove-bg",
+        data={"filename": "../evil.jpg"},
+        follow_redirects=False,
+    )
+    assert res_bad.status_code == 400
+
+
 def test_trigger_render_flow_forwards_force_flag(client, monkeypatch):
     import jobs
 
@@ -708,3 +766,123 @@ def test_trigger_render_flow_forwards_force_flag(client, monkeypatch):
     assert res.status_code == 200
     assert captured["kind"] == "render-flow"
     assert captured["payload"]["force"] is True
+
+
+def test_schedules_page_thumbnail_and_check_controls(client, tmp_path, monkeypatch):
+    from db import db_session
+
+    monkeypatch.setattr(config, "IMAGES_DIR", tmp_path / "images")
+    img = tmp_path / "thumb.jpg"
+    img.write_bytes(b"IMGDATA")
+    prod_id = services.add_manual_product({"name": "Kaos Preview"}, [img])
+    prod = services.get_product(prod_id)
+    fname = Path(prod["images"][0]["local_path"]).name
+
+    vid = tmp_path / "final.mp4"
+    vid.write_bytes(b"video")
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO scheduled_posts (product_id, batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status, created_at)
+            VALUES (?, 'b_thumb', 1, '2030-01-01 10:00', 'cap', ?, 'schedule', 'pending', '2026-12-01T00:00:00')
+            """,
+            (prod_id, str(vid)),
+        )
+
+    res = client.get("/schedules")
+    assert res.status_code == 200
+    assert f"/images/{prod_id}/{fname}" in res.text
+    assert 'id="mass-select-all"' in res.text
+    assert "Batal Pilih Semua" in res.text
+    assert "Pilih Semua Siap" in res.text
+    assert "Reschedule Semua Gagal" not in res.text
+
+
+def test_reschedule_all_failed_endpoint(client, tmp_path):
+    from db import db_session
+
+    vid = tmp_path / "final.mp4"
+    vid.write_bytes(b"video")
+    prod_id = services.add_manual_product({"name": "Reschedule All Prod"}, [])
+    with db_session() as conn:
+        c1 = conn.execute(
+            """
+            INSERT INTO scheduled_posts (product_id, batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status, result_message, created_at)
+            VALUES (?, 'b_fail', 1, '2026-12-01 08:00', 'cap1', ?, 'schedule', 'failed', 'timeout', '2026-12-01T00:00:00')
+            """,
+            (prod_id, str(vid)),
+        )
+        f1 = int(c1.lastrowid)
+        c2 = conn.execute(
+            """
+            INSERT INTO scheduled_posts (product_id, batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status, result_message, created_at)
+            VALUES (?, 'b_fail', 2, '2026-12-01 09:00', 'cap2', ?, 'schedule', 'failed', 'err', '2026-12-01T00:00:00')
+            """,
+            (prod_id, str(vid)),
+        )
+        f2 = int(c2.lastrowid)
+        c3 = conn.execute(
+            """
+            INSERT INTO scheduled_posts (product_id, batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status, created_at)
+            VALUES (?, 'b_ok', 1, '2030-01-05 12:00', 'cap3', ?, 'schedule', 'scheduled', '2026-12-01T00:00:00')
+            """,
+            (prod_id, str(vid)),
+        )
+        s1 = int(c3.lastrowid)
+
+    page = client.get("/schedules")
+    assert page.status_code == 200
+    assert "Reschedule Semua Gagal (2)" in page.text
+    assert "Coba Lagi Semua Gagal (2)" in page.text
+
+    import jobs as jobs_mod
+    submitted = {}
+
+    def fake_submit(kind, fn, payload):
+        submitted["kind"] = kind
+        submitted["fn"] = fn
+        return 77
+
+    orig_submit = jobs_mod.submit
+    jobs_mod.submit = fake_submit
+    try:
+        res_retry = client.post("/schedules/execute-failed")
+        assert res_retry.status_code == 200
+        assert submitted["kind"] == "tiktok-post-batch"
+        assert submitted["fn"] is services.execute_all_failed_schedules
+        assert "/schedules/batch-status/77" in res_retry.text
+    finally:
+        jobs_mod.submit = orig_submit
+
+    res = client.post(
+        "/schedules/reschedule-failed",
+        data={"start_time": "2030-02-01T10:00", "interval_minutes": "45"},
+        follow_redirects=False,
+    )
+    assert res.status_code == 303
+    assert res.headers["location"] == "/schedules?rescheduled=2"
+
+    p_f1 = services.get_scheduled_post(f1)
+    p_f2 = services.get_scheduled_post(f2)
+    p_s1 = services.get_scheduled_post(s1)
+    assert p_f1["status"] == "pending"
+    assert p_f1["scheduled_time"] == "2030-02-01 10:00"
+    assert p_f1["result_message"] is None
+    assert p_f2["status"] == "pending"
+    assert p_f2["scheduled_time"] == "2030-02-01 10:45"
+    assert p_f2["result_message"] is None
+    assert p_s1["status"] == "scheduled"
+    assert p_s1["scheduled_time"] == "2030-01-05 12:00"
+
+    after = client.get("/schedules?rescheduled=2")
+    assert after.status_code == 200
+    assert "2 jadwal gagal" in after.text
+    assert "Reschedule Semua Gagal" not in after.text
+
+    bad = client.post(
+        "/schedules/reschedule-failed",
+        data={"start_time": "invalid-date", "interval_minutes": "60"},
+        follow_redirects=False,
+    )
+    assert bad.status_code == 303
+    assert "/schedules?error=" in bad.headers["location"]

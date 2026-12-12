@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+import os
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -314,6 +315,7 @@ def product_detail(request: Request, product_id: int) -> HTMLResponse:
             "product": prod,
             "img_versions": img_versions,
             "primary_updated": request.query_params.get("primary_updated") == "1",
+            "bg_removed": request.query_params.get("bg_removed") == "1",
         },
     )
 
@@ -332,6 +334,15 @@ def set_primary_image_endpoint(product_id: int, filename: str = Form(...)) -> Re
     except ValidationError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return RedirectResponse(url=f"/products/{product_id}?primary_updated=1", status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.post("/products/{product_id}/images/remove-bg")
+def remove_image_bg_endpoint(product_id: int, filename: str = Form(...)) -> RedirectResponse:
+    try:
+        services.remove_image_background(product_id, filename)
+    except ValidationError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return RedirectResponse(url=f"/products/{product_id}?bg_removed=1", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @app.post("/products/{product_id}/affiliate", response_class=HTMLResponse)
@@ -484,6 +495,7 @@ def view_prompt(request: Request, product_id: int, version: int) -> HTMLResponse
             "has_video": len(video_files) > 0,
             "video_files": video_files,
             "voiceover_credits_est": voiceover_credits_est,
+            "tts_provider": config.get_tts_provider(),
         },
     )
 
@@ -540,13 +552,33 @@ def elevenlabs_credits_status(
     estimated: int = 0,
     refresh: int = 0,
 ) -> HTMLResponse:
+    import config
     import flow_runner
+
+    provider = config.get_tts_provider()
+    if provider == "gemini":
+        return templates.TemplateResponse(
+            request=request,
+            name="partials/elevenlabs_credits.html",
+            context={
+                "tts_provider": "gemini",
+                "gemini_voice": config.GEMINI_TTS_VOICE,
+                "gemini_model": config.GEMINI_TTS_MODEL,
+                "gemini_ready": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+                "credits": {"ok": False},
+                "estimated": estimated,
+            },
+        )
 
     info = flow_runner.get_elevenlabs_credits(force_refresh=bool(refresh))
     return templates.TemplateResponse(
         request=request,
         name="partials/elevenlabs_credits.html",
-        context={"credits": info, "estimated": estimated},
+        context={
+            "tts_provider": "elevenlabs",
+            "credits": info,
+            "estimated": estimated,
+        },
     )
 
 
@@ -698,6 +730,7 @@ def schedules_list(
     request: Request,
     status: str | None = None,
     created: int | None = None,
+    rescheduled: int | None = None,
     error: str | None = None,
 ) -> HTMLResponse:
     import tiktok_uploader
@@ -706,6 +739,10 @@ def schedules_list(
     mass_products = services.list_products_for_mass_schedule()
     login_status = tiktok_uploader.check_tiktok_login_status()
     pending_count = sum(1 for p in posts if p.get("status") == "pending")
+    failed_count = sum(1 for p in posts if p.get("status") == "failed")
+    default_re_dt = (datetime.now() + timedelta(hours=1)).replace(second=0, microsecond=0)
+    if default_re_dt.minute % 5 != 0:
+        default_re_dt += timedelta(minutes=5 - (default_re_dt.minute % 5))
     return templates.TemplateResponse(
         request=request,
         name="schedules.html",
@@ -713,12 +750,15 @@ def schedules_list(
             "posts": posts,
             "mass_products": mass_products,
             "default_start_date": datetime.now().strftime("%Y-%m-%d"),
+            "default_reschedule_start": default_re_dt.strftime("%Y-%m-%dT%H:%M"),
             "current_status": status,
             "login_status": login_status,
             "checked_at": datetime.now().strftime("%H:%M:%S"),
             "created_slots": created,
+            "rescheduled_count": rescheduled,
             "mass_error": error,
             "pending_count": pending_count,
+            "failed_count": failed_count,
             "ai_summary": None,
             "ai_recommendations": {},
         },
@@ -817,6 +857,20 @@ def execute_pending_schedules_endpoint() -> HTMLResponse:
     )
 
 
+@app.post("/schedules/execute-failed", response_class=HTMLResponse)
+def execute_failed_schedules_endpoint() -> HTMLResponse:
+    job_id = jobs.submit(
+        kind="tiktok-post-batch",
+        fn=services.execute_all_failed_schedules,
+        payload={},
+    )
+    return HTMLResponse(
+        f'<span class="badge" style="background:#dbeafe; color:#1e40af;" '
+        f'hx-get="/schedules/batch-status/{job_id}" hx-trigger="load delay:4s" hx-swap="outerHTML">'
+        f'⏳ Menjalankan ulang semua antrean gagal (Job #{job_id})...</span>'
+    )
+
+
 @app.get("/schedules/batch-status/{job_id}", response_class=HTMLResponse)
 def batch_schedule_status(job_id: int) -> HTMLResponse:
     job_record = jobs.get(job_id)
@@ -881,6 +935,29 @@ def reschedule_post_endpoint(
         request=request,
         name="partials/schedule_row.html",
         context={"post": updated},
+    )
+
+
+@app.post("/schedules/reschedule-failed")
+def reschedule_failed_schedules_endpoint(
+    start_time: str = Form(""),
+    interval_minutes: int = Form(60),
+) -> RedirectResponse:
+    from urllib.parse import quote
+
+    try:
+        res = services.reschedule_failed_posts(
+            start_time=start_time or None,
+            interval_minutes=interval_minutes,
+        )
+    except ValidationError as e:
+        return RedirectResponse(
+            url=f"/schedules?error={quote(str(e))}",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+    return RedirectResponse(
+        url=f"/schedules?rescheduled={res['count']}",
+        status_code=status.HTTP_303_SEE_OTHER,
     )
 
 

@@ -257,3 +257,15 @@ def test_create_video_variation_adds_eq_filter(tmp_path, monkeypatch):
     monkeypatch.setattr(tiktok_uploader.subprocess, "run", fake_run)
     tiktok_uploader.create_video_variation(inp, out, slot_index=1)
     assert any("eq=brightness=" in part for part in cmds[0])
+
+
+def test_schedule_trigger_regexes_match_new_tux_ui():
+    assert tiktok_uploader._DATE_TRIGGER_RE.search("Dec 13, 2026")
+    assert tiktok_uploader._DATE_TRIGGER_RE.search("13 Des 2026")
+    assert tiktok_uploader._DATE_TRIGGER_RE.search("2026-12-13")
+    assert not tiktok_uploader._DATE_TRIGGER_RE.search("(GMT+7) Local Time")
+
+    assert tiktok_uploader._TIME_TRIGGER_RE.match("00:50")
+    assert tiktok_uploader._TIME_TRIGGER_RE.match(" 07:30 ")
+    assert not tiktok_uploader._TIME_TRIGGER_RE.match("Dec 13, 2026")
+    assert not tiktok_uploader._TIME_TRIGGER_RE.match("(GMT+7) Local Time")

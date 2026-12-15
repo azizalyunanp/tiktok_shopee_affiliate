@@ -1,237 +1,219 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+<div class="page-header">
   <div>
-    <h2>{{ product.name }}</h2>
-    <div style="font-size:0.875rem; color:var(--text-muted);">
-      Sumber: {{ product.source }} | Toko: {{ product.shop_name or '-' }}
+    <h2>{{ product.name | replace('+', ' ') }}</h2>
+    <div class="page-subtitle">
+      Sumber: {{ product.source }} &middot; Toko: {{ product.shop_name or '-' }}
     </div>
   </div>
-  <div style="display:flex; align-items:center; gap:8px;">
+  <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
     <span class="badge badge-{{ product.status }}">{{ product.status }}</span>
+    <a href="/schedules" class="btn btn-secondary btn-sm">Jadwal Post &rarr;</a>
     <form method="post" action="/products/{{ product.id }}/delete" onsubmit="return confirm('Hapus produk ini beserta semua foto, prompt, video, dan jadwalnya?');" style="display:inline;">
-      <button type="submit" class="btn btn-sm" style="background:#dc2626; border-color:#dc2626; color:#fff;">🗑 Hapus Produk</button>
+      <button type="submit" class="btn btn-danger btn-sm">Hapus Produk</button>
     </form>
   </div>
 </div>
 
-<!-- Gallery -->
-<div class="card">
-  <h3>Galeri Foto Produk <span style="font-size:0.75rem; font-weight:normal; color:var(--text-muted);">(Klik foto untuk buka resolusi HD di tab baru)</span></h3>
-  {% if primary_updated %}
-    <div style="margin:8px 0 12px; padding:8px 12px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:6px; color:#166534; font-size:0.85rem;">
-      ✓ Foto utama berhasil diperbarui.
-    </div>
-  {% endif %}
-  {% if bg_removed %}
-    <div style="margin:8px 0 12px; padding:8px 12px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:6px; color:#166534; font-size:0.85rem;">
-      ✓ Background foto berhasil dihapus (latar putih polos).
-    </div>
-  {% endif %}
-  <div class="grid-gallery">
-    {% for img in product.images %}
-      {% set fname = img.local_path.replace('\\', '/').split('/')[-1] %}
-      {% set ver = img_versions.get(fname, 0) if img_versions is defined else 0 %}
-      <div style="display:flex; flex-direction:column; align-items:center; gap:4px;">
-        <a href="/images/{{ product.id }}/{{ fname }}?v={{ ver }}" target="_blank" rel="noopener noreferrer" title="Buka gambar HD di tab baru" style="display:inline-block; transition:transform 0.15s ease;">
-          <img src="/images/{{ product.id }}/{{ fname }}?v={{ ver }}" class="thumbnail-md" alt="Foto #{{ img.position }}" style="cursor:zoom-in;">
-        </a>
-        {% if loop.first %}
-          <span class="badge" style="background:#dcfce7; color:#15803d; font-size:0.68rem;">✓ Foto Utama</span>
+<div class="detail-grid">
+  <div class="detail-main">
+    <!-- Galeri Foto -->
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+        <h3 style="margin:0;">Galeri Foto Produk</h3>
+        <span style="font-size:0.75rem; color:var(--text-muted);">Klik foto untuk resolusi HD</span>
+      </div>
+      {% if primary_updated %}
+        <div style="margin:0 0 12px; padding:8px 12px; background:var(--success-soft); border:1px solid #bbf7d0; border-radius:6px; color:var(--success); font-size:0.84rem;">
+          Foto utama berhasil diperbarui.
+        </div>
+      {% endif %}
+      {% if bg_removed %}
+        <div style="margin:0 0 12px; padding:8px 12px; background:var(--success-soft); border:1px solid #bbf7d0; border-radius:6px; color:var(--success); font-size:0.84rem;">
+          Background foto berhasil dihapus (latar putih polos).
+        </div>
+      {% endif %}
+      <div class="grid-gallery">
+        {% for img in product.images %}
+          {% set fname = img.local_path.replace('\\', '/').split('/')[-1] %}
+          {% set ver = img_versions.get(fname, 0) if img_versions is defined else 0 %}
+          <div style="display:flex; flex-direction:column; align-items:center; gap:5px;">
+            <a href="/images/{{ product.id }}/{{ fname }}?v={{ ver }}" target="_blank" rel="noopener noreferrer" title="Buka gambar HD di tab baru" style="display:inline-block;">
+              <img src="/images/{{ product.id }}/{{ fname }}?v={{ ver }}" class="thumbnail-md" alt="Foto #{{ img.position }}" style="cursor:zoom-in;">
+            </a>
+            {% if loop.first %}
+              <span class="badge" style="background:var(--success-soft); color:var(--success); border-color:#bbf7d0; font-size:0.72rem;">Foto Utama</span>
+            {% else %}
+              <form method="post" action="/products/{{ product.id }}/images/set-primary" style="margin:0;">
+                <input type="hidden" name="filename" value="{{ fname }}">
+                <button type="submit" class="btn btn-secondary btn-sm" style="font-size:0.72rem; padding:3px 8px;">Jadikan Utama</button>
+              </form>
+            {% endif %}
+            <form method="post" action="/products/{{ product.id }}/images/remove-bg" style="margin:0;">
+              <input type="hidden" name="filename" value="{{ fname }}">
+              <button type="submit" class="btn btn-secondary btn-sm" style="font-size:0.72rem; padding:3px 8px;" title="Hapus background menjadi putih polos" onclick="this.disabled=true;this.textContent='Memproses...';this.form.submit();">Hapus BG</button>
+            </form>
+          </div>
         {% else %}
-          <form method="post" action="/products/{{ product.id }}/images/set-primary" style="margin:0;">
-            <input type="hidden" name="filename" value="{{ fname }}">
-            <button type="submit" class="btn btn-secondary btn-sm" style="font-size:0.68rem; padding:2px 6px;">Jadikan Utama</button>
-          </form>
-        {% endif %}
-        <form method="post" action="/products/{{ product.id }}/images/remove-bg" style="margin:0;">
-          <input type="hidden" name="filename" value="{{ fname }}">
-          <button type="submit" class="btn btn-secondary btn-sm" style="font-size:0.66rem; padding:2px 6px;" title="Hapus background poster menjadi putih polos" onclick="this.disabled=true;this.textContent='Memproses...';this.form.submit();">🪄 Hapus BG</button>
+          <p style="font-size:0.85rem; color:var(--text-muted);">Belum ada foto tersimpan.</p>
+        {% endfor %}
+      </div>
+    </div>
+
+    <!-- Generate Video Plan -->
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+        <h3 style="margin:0;">Generate Video Plan</h3>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <button type="button"
+                  class="btn btn-secondary btn-sm"
+                  hx-get="/ai/status"
+                  hx-target="#ai-status-result"
+                  hx-swap="innerHTML"
+                  hx-indicator="#ai-check-busy">
+            Cek Koneksi AI
+          </button>
+          <span id="ai-check-busy" class="htmx-indicator" style="font-size:0.75rem; color:var(--text-muted);">mengecek…</span>
+        </div>
+      </div>
+      <div id="ai-status-result" style="margin-bottom:8px;"></div>
+      <p style="font-size:0.84rem; color:var(--text-muted); margin-bottom:12px;">
+        Pilih gaya narasi dan durasi. AI menyusun scene, hook, visual prompt Google Flow/Veo, dan voiceover.
+      </p>
+      <form hx-post="/products/{{ product.id }}/generate" hx-target="#gen-job-container" hx-swap="innerHTML">
+        <div style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
+          <div class="form-group" style="flex:1; min-width:200px;">
+            <label for="style">Gaya Narasi</label>
+            <select name="style" id="style" class="form-control">
+              <option value="hard_selling" selected>Hard Selling (Jurus Emak-Emak / Promo)</option>
+              <option value="storytelling">Storytelling (Hook Cerita)</option>
+              <option value="santai">Santai</option>
+              <option value="informatif">Informatif</option>
+            </select>
+          </div>
+          <div class="form-group" style="flex:1; min-width:160px;">
+            <label for="duration">Target Total Durasi (Detik)</label>
+            <input type="number" name="duration" id="duration" class="form-control" value="15" min="10" max="60">
+          </div>
+        </div>
+        <div style="margin-bottom:14px; display:flex; flex-direction:column; gap:8px;">
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.84rem;">
+            <input type="checkbox" name="has_voiceover" value="true">
+            <span><strong>Sertakan Voiceover Bahasa Indonesia</strong> <span style="color:var(--text-muted);">(Default: Mode Musik Marketing tanpa narator)</span></span>
+          </label>
+          <div style="margin-left:22px; display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
+            <span style="font-size:0.75rem; color:var(--text-muted);">Estimasi ElevenLabs: <strong>~150–350 credit/video</strong></span>
+            <div hx-get="/elevenlabs/credits" hx-trigger="load" hx-swap="innerHTML">
+              <span style="font-size:0.75rem; color:var(--text-muted);">Memuat sisa credit…</span>
+            </div>
+          </div>
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.84rem;">
+            <input type="checkbox" name="use_vision" value="true">
+            <span><strong>Analisis foto dengan Vision</strong> <span style="color:var(--text-muted);">(+10–15 detik, deteksi bentuk kemasan &amp; warna asli)</span></span>
+          </label>
+        </div>
+        <button type="submit" class="btn btn-accent">Generate Prompt Baru</button>
+      </form>
+      <div id="gen-job-container" style="margin-top:16px;"></div>
+    </div>
+
+    <!-- Riwayat Versi Prompt -->
+    <div class="card">
+      <h3>Riwayat Versi Prompt</h3>
+      {% if product.prompts %}
+        <div style="margin-top:6px;">
+          {% for pr in product.prompts %}
+            <div style="display:flex; justify-content:space-between; align-items:center; padding:9px 0; border-bottom:1px solid var(--border);">
+              <div>
+                <strong>Versi {{ pr.version }}</strong>
+                <span style="font-size:0.8rem; color:var(--text-muted);"> &middot; {{ pr.style or 'santai' }} &middot; {{ pr.duration }}s</span>
+                <div style="font-size:0.74rem; color:var(--text-muted);">{{ pr.created_at }}</div>
+              </div>
+              <a href="/products/{{ product.id }}/prompts/{{ pr.version }}" class="btn btn-secondary btn-sm">Buka Prompt &rarr;</a>
+            </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <p style="font-size:0.85rem; color:var(--text-muted);">Belum ada versi prompt yang dibuat.</p>
+      {% endif %}
+    </div>
+
+    <!-- Variasi Caption -->
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+        <div>
+          <h3 style="margin-bottom:3px;">Variasi Caption TikTok</h3>
+          <p style="font-size:0.8rem; color:var(--text-muted); margin:0;">
+            Generate variasi deskripsi &amp; hashtag untuk upload berulang tanpa generate ulang prompt.
+          </p>
+        </div>
+        <form hx-post="/products/{{ product.id }}/generate-captions" hx-target="#detail-caption-list" hx-swap="innerHTML" style="display:inline;">
+          <input type="hidden" name="count" value="3">
+          <button type="submit" class="btn btn-secondary btn-sm">Buat 3 Variasi Caption</button>
         </form>
       </div>
-    {% else %}
-      <p style="font-size:0.875rem; color:var(--text-muted);">Belum ada foto tersimpan.</p>
-    {% endfor %}
-  </div>
-</div>
-
-<!-- Data & Form Affiliate -->
-<div class="card">
-  <h3>Data Produk & Link Affiliate</h3>
-  <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:12px; margin: 12px 0;">
-    <div><strong>Harga:</strong> {% if product.price is not none %}Rp {{ "{:,}".format(product.price) }}{% else %}-{% endif %}</div>
-    <div><strong>Harga Coret:</strong> {% if product.price_before is not none %}Rp {{ "{:,}".format(product.price_before) }}{% else %}-{% endif %}</div>
-    <div><strong>Terjual:</strong> {{ product.sold or '-' }}</div>
-    <div><strong>Rating:</strong> {{ product.rating or '-' }} ({{ product.rating_count or 0 }} ulasan)</div>
-  </div>
-  <p style="font-size:0.875rem; margin-bottom:12px;"><strong>Deskripsi:</strong> {{ product.description or '-' }}</p>
-
-  <form hx-post="/products/{{ product.id }}/affiliate" hx-swap="outerHTML" style="margin-top:16px;">
-    <div class="form-group">
-      <label for="affiliate_url">Link Affiliate Shopee</label>
-      <div style="display:flex; gap:8px;">
-        <input type="url" name="affiliate_url" id="affiliate_url" class="form-control"
-               value="{{ product.affiliate_url or '' }}" placeholder="https://shope.ee/..." required>
-        <button type="submit" class="btn btn-secondary">Simpan Link</button>
+      <div id="detail-caption-list">
+        <p style="font-size:0.84rem; color:var(--text-muted);">
+          Belum ada variasi dibuat. Klik tombol di atas untuk generate 3 caption baru.
+        </p>
       </div>
     </div>
-  </form>
-</div>
-
-<!-- Checklist -->
-{% set checklist = product.checklist %}
-{% set status = product.status %}
-{% set product_id = product.id %}
-{% include "partials/checklist.html" %}
-
-<!-- Generate Prompt Box -->
-<div class="card">
-  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
-    <h3 style="margin:0;">Generate Video Plan</h3>
-    <div style="display:flex; align-items:center; gap:8px;">
-      <button type="button"
-              class="btn btn-secondary btn-sm"
-              hx-get="/ai/status"
-              hx-target="#ai-status-result"
-              hx-swap="innerHTML"
-              hx-indicator="#ai-check-busy">
-        🔍 Cek Koneksi AI
-      </button>
-      <span id="ai-check-busy" class="htmx-indicator" style="font-size:0.75rem; color:var(--text-muted);">mengecek…</span>
-    </div>
   </div>
-  <div id="ai-status-result" style="margin-bottom:8px;"></div>
-  <p style="font-size:0.875rem; color:var(--text-muted); margin-bottom:12px;">
-    Pilih gaya narasi dan target total durasi. Model AI akan menyusun scene, hook, visual prompt untuk Google Flow/Veo, dan voiceover.
-  </p>
-  <form hx-post="/products/{{ product.id }}/generate" hx-target="#gen-job-container" hx-swap="innerHTML">
-    <div style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
-      <div class="form-group" style="flex:1;">
-        <label for="style">Gaya Narasi</label>
-        <select name="style" id="style" class="form-control">
-          <option value="hard_selling" selected>Hard Selling (Jurus Emak-Emak / Promo)</option>
-          <option value="storytelling">Storytelling (Hook Cerita)</option>
-          <option value="santai">Santai</option>
-          <option value="informatif">Informatif</option>
-        </select>
-      </div>
-      <div class="form-group" style="flex:1;">
-        <label for="duration">Target Total Durasi (Detik)</label>
-        <input type="number" name="duration" id="duration" class="form-control" value="15" min="10" max="60">
-      </div>
-    </div>
-    <div style="margin-bottom:14px; display:flex; flex-direction:column; gap:8px;">
-      <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.875rem;">
-        <input type="checkbox" name="has_voiceover" value="true">
-        <span><strong>Sertakan Voiceover Bahasa Indonesia</strong> (Default tidak dicentang: Mode Musik Marketing Profesional tanpa narator)</span>
-      </label>
-      <div style="margin-left:24px; display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
-        <span style="font-size:0.75rem; color:var(--text-muted);">Estimasi saat render ElevenLabs: <strong>~150–350 credit/video</strong> (1 karakter = 1 credit)</span>
-        <div hx-get="/elevenlabs/credits" hx-trigger="load" hx-swap="innerHTML">
-          <span style="font-size:0.75rem; color:var(--text-muted);">Memuat sisa credit…</span>
+
+  <div class="detail-side">
+    <!-- Checklist -->
+    {% set checklist = product.checklist %}
+    {% set status = product.status %}
+    {% set product_id = product.id %}
+    {% include "partials/checklist.html" %}
+
+    <!-- Data Produk, Affiliate & TikTok ID -->
+    <div class="card">
+      <h3>Data Produk &amp; Tautan</h3>
+      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-bottom:12px; font-size:0.84rem;">
+        <div>
+          <div style="font-size:0.74rem; color:var(--text-muted);">Harga</div>
+          <strong>{% if product.price is not none %}Rp {{ "{:,}".format(product.price) }}{% else %}-{% endif %}</strong>
+        </div>
+        <div>
+          <div style="font-size:0.74rem; color:var(--text-muted);">Harga Coret</div>
+          <strong>{% if product.price_before is not none %}Rp {{ "{:,}".format(product.price_before) }}{% else %}-{% endif %}</strong>
+        </div>
+        <div>
+          <div style="font-size:0.74rem; color:var(--text-muted);">Terjual</div>
+          <strong>{{ product.sold or '-' }}</strong>
+        </div>
+        <div>
+          <div style="font-size:0.74rem; color:var(--text-muted);">Rating</div>
+          <strong>{{ product.rating or '-' }} ({{ product.rating_count or 0 }})</strong>
         </div>
       </div>
-      <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.875rem;">
-        <input type="checkbox" name="use_vision" value="true">
-        <span><strong>Analisis foto dengan Vision</strong> (+10–15 detik, mendeteksi bentuk kemasan & warna asli dari foto produk)</span>
-      </label>
-    </div>
-    <button type="submit" class="btn">Generate Prompt Baru</button>
-  </form>
-  <div id="gen-job-container" style="margin-top:16px;"></div>
-</div>
 
-<!-- Versi Prompt -->
-<div class="card">
-  <h3>Riwayat Versi Prompt</h3>
-  {% if product.prompts %}
-    <div style="margin-top:10px;">
-      {% for pr in product.prompts %}
-        <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid var(--border);">
-          <div>
-            <strong>Versi {{ pr.version }}</strong> (Gaya: {{ pr.style or 'santai' }}, Durasi: {{ pr.duration }}s)
-            <div style="font-size:0.75rem; color:var(--text-muted);">{{ pr.created_at }}</div>
-          </div>
-          <div>
-            <a href="/products/{{ product.id }}/prompts/{{ pr.version }}" class="btn btn-secondary btn-sm">Buka Prompt &rarr;</a>
+      <details style="margin-bottom:14px;">
+        <summary style="cursor:pointer; font-size:0.8rem; font-weight:600; color:var(--text-muted);">Lihat Deskripsi Produk</summary>
+        <p style="font-size:0.8rem; margin-top:6px; color:var(--text); white-space:pre-line;">{{ product.description or '-' }}</p>
+      </details>
+
+      <form hx-post="/products/{{ product.id }}/affiliate" hx-swap="outerHTML" style="margin-bottom:14px;">
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="affiliate_url">Link Affiliate Shopee</label>
+          <div style="display:flex; gap:6px;">
+            <input type="url" name="affiliate_url" id="affiliate_url" class="form-control"
+                   value="{{ product.affiliate_url or '' }}" placeholder="https://shope.ee/..." required>
+            <button type="submit" class="btn btn-secondary btn-sm" style="white-space:nowrap;">Simpan Link</button>
           </div>
         </div>
-      {% endfor %}
-    </div>
-  {% else %}
-    <p style="font-size:0.875rem; color:var(--text-muted); margin-top:8px;">Belum ada versi prompt yang dibuat.</p>
-  {% endif %}
-</div>
+      </form>
 
-<!-- TikTok Studio & Penjadwalan Post -->
-<div class="card">
-  <h3>TikTok Studio &amp; Jadwal Post</h3>
-  <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:12px;">
-    <strong>TikTok Product ID</strong> bersifat opsional — jika dikosongkan, bot otomatis mencari produk di Etalase berdasarkan nama produk (jika tidak ketemu, video disimpan sebagai <em>draft</em> agar aman).
-  </p>
+      <hr style="border:none; border-top:1px solid var(--border); margin:14px 0;">
 
-  {% include "partials/tiktok_info_form.html" %}
-
-  <hr style="border:none; border-top:1px solid var(--border); margin:16px 0;">
-
-  <form hx-post="/products/{{ product.id }}/schedule" hx-target="#schedule-result" hx-swap="innerHTML">
-    <div style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
-      <div class="form-group" style="flex:1; min-width:120px;">
-        <label for="slot_count">Jumlah Slot</label>
-        <select name="slot_count" id="slot_count" class="form-control">
-          <option value="2">2 slot</option>
-          <option value="3" selected>3 slot</option>
-          <option value="4">4 slot</option>
-        </select>
-      </div>
-      <div class="form-group" style="flex:1; min-width:180px;">
-        <label for="start_time">Mulai Slot 1 <span style="font-size:0.72rem; font-weight:normal; color:var(--text-muted);">(kosong = otomatis +1 jam)</span></label>
-        <input type="datetime-local" name="start_time" id="start_time" class="form-control">
-      </div>
-      <div class="form-group" style="flex:1; min-width:150px;">
-        <label for="interval_hours">Jarak Antar Slot</label>
-        <select name="interval_hours" id="interval_hours" class="form-control">
-          <option value="4">Tiap 4 jam</option>
-          <option value="6">Tiap 6 jam</option>
-          <option value="12">Tiap 12 jam</option>
-          <option value="24">Tiap 24 jam (1 hari)</option>
-        </select>
-      </div>
-      <div class="form-group" style="flex:1; min-width:150px;">
-        <label for="post_mode">Mode Submit</label>
-        <select name="post_mode" id="post_mode" class="form-control">
-          <option value="schedule" selected>Schedule (jadwal TikTok)</option>
-          <option value="draft">Simpan sebagai Draft</option>
-          <option value="post">Post Now</option>
-        </select>
-      </div>
-    </div>
-    <button type="submit" class="btn">Buat Batch Jadwal Post</button>
-  </form>
-  <div id="schedule-result"></div>
-</div>
-
-<!-- Variasi Caption untuk Upload Massal -->
-<div class="card">
-  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
-    <div>
-      <h3 style="margin-bottom:4px;">Variasi Caption TikTok (Upload Massal)</h3>
-      <p style="font-size:0.825rem; color:var(--text-muted); margin:0;">
-        Generate cepat variasi deskripsi & hashtag berbeda untuk diunggah berulang kali tanpa perlu generate ulang prompt video.
+      <p style="font-size:0.76rem; color:var(--text-muted); margin-bottom:8px;">
+        Opsional: jika kosong, bot mencari produk di Etalase berdasarkan nama saat upload di <a href="/schedules" style="color:var(--accent);">Jadwal Post</a>.
       </p>
+      {% include "partials/tiktok_info_form.html" %}
     </div>
-    <form hx-post="/products/{{ product.id }}/generate-captions" hx-target="#detail-caption-list" hx-swap="innerHTML" style="display:inline;">
-      <input type="hidden" name="count" value="3">
-      <button type="submit" class="btn btn-secondary btn-sm">
-        ✨ Buat 3 Variasi Caption
-      </button>
-    </form>
-  </div>
-  <div id="detail-caption-list">
-    <p style="font-size:0.875rem; color:var(--text-muted);">
-      Belum ada variasi dibuat. Klik tombol di atas untuk generate 3 caption baru instan.
-    </p>
   </div>
 </div>
 {% endblock %}

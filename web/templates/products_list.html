@@ -1,37 +1,45 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+<div class="page-header">
   <div>
     <h2>Daftar Produk Affiliate</h2>
-    <p style="font-size:0.875rem; color:var(--text-muted);">Kelola data produk dan status konten video TikTok.</p>
+    <p class="page-subtitle">Kelola data produk, prompt video, dan kesiapan tayang TikTok.</p>
   </div>
-  <form method="get" action="/" style="display:flex; gap:8px;">
-    <select name="status" class="form-control" style="width:auto;" onchange="this.form.submit()">
-      <option value="">Semua Status</option>
-      <option value="new" {% if current_status == 'new' %}selected{% endif %}>New</option>
-      <option value="prompted" {% if current_status == 'prompted' %}selected{% endif %}>Prompted</option>
-      <option value="video_done" {% if current_status == 'video_done' %}selected{% endif %}>Video Done</option>
-      <option value="posted" {% if current_status == 'posted' %}selected{% endif %}>Posted</option>
-    </select>
-    <input type="text" name="q" value="{{ q or '' }}" placeholder="Cari nama produk..." class="form-control" style="width:200px;">
-    <button type="submit" class="btn btn-secondary btn-sm">Cari</button>
-  </form>
+  <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+    <form method="get" action="/" style="display:flex; gap:8px; align-items:center;">
+      {% if current_status %}
+        <input type="hidden" name="status" value="{{ current_status }}">
+      {% endif %}
+      <input type="text" name="q" value="{{ q or '' }}" placeholder="Cari nama produk..." class="form-control" style="width:220px;">
+      <button type="submit" class="btn btn-secondary btn-sm">Cari</button>
+    </form>
+    <button type="button" class="btn btn-accent btn-sm" onclick="openAddProductDialog()">+ Tambah Produk</button>
+  </div>
 </div>
 
-<div class="card" style="padding:0;">
+<div class="filter-pills" style="margin-bottom:14px;">
+  {% set q_param = ('&q=' ~ (q | urlencode)) if q else '' %}
+  <a href="/{% if q %}?q={{ q | urlencode }}{% endif %}" class="filter-pill {% if not current_status %}active{% endif %}">Semua</a>
+  <a href="/?status=new{{ q_param }}" class="filter-pill {% if current_status == 'new' %}active{% endif %}">New</a>
+  <a href="/?status=prompted{{ q_param }}" class="filter-pill {% if current_status == 'prompted' %}active{% endif %}">Prompted</a>
+  <a href="/?status=video_done{{ q_param }}" class="filter-pill {% if current_status == 'video_done' %}active{% endif %}">Video Done</a>
+  <a href="/?status=posted{{ q_param }}" class="filter-pill {% if current_status == 'posted' %}active{% endif %}">Posted</a>
+</div>
+
+<div class="card" style="padding:0; overflow:hidden;">
   <div class="table-wrap">
     <table>
       <thead>
         <tr>
           <th style="width:60px;">Foto</th>
           <th>Nama Produk</th>
-          <th>Harga</th>
-          <th>Terjual</th>
-          <th>Rating</th>
+          <th class="num">Harga</th>
+          <th class="num">Terjual</th>
+          <th class="num">Rating</th>
           <th>Status</th>
           <th>Versi</th>
-          <th>Aksi</th>
+          <th style="text-align:right;">Aksi</th>
         </tr>
       </thead>
       <tbody>
@@ -41,39 +49,39 @@
             {% if p.thumbnail %}
               <img src="/images/{{ p.id }}/{{ p.thumbnail.split('/')[-1] }}" class="thumbnail-sm" alt="Foto">
             {% else %}
-              <div class="thumbnail-sm" style="display:flex;align-items:center;justify-content:center;font-size:0.7rem;color:#999;">No img</div>
+              <div class="thumbnail-sm" style="display:flex;align-items:center;justify-content:center;font-size:0.7rem;color:var(--text-muted);">No img</div>
             {% endif %}
           </td>
-          <td style="max-width:280px;">
-            <a href="/products/{{ p.id }}" title="{{ p.name }}" style="display:block; max-width:270px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:600; text-decoration:none; color:var(--primary);">
+          <td style="max-width:300px;">
+            <a href="/products/{{ p.id }}" title="{{ p.name }}" style="display:block; max-width:290px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:600; text-decoration:none; color:var(--text);">
               {{ p.name | replace('+', ' ') }}
             </a>
             {% if p.shop_name %}
               <div style="font-size:0.75rem; color:var(--text-muted);">{{ p.shop_name }}</div>
             {% endif %}
           </td>
-          <td>{% if p.price is not none %}Rp {{ "{:,}".format(p.price) }}{% else %}-{% endif %}</td>
-          <td>{{ p.sold or '-' }}</td>
-          <td>{{ p.rating or '-' }}</td>
+          <td class="num">{% if p.price is not none %}Rp {{ "{:,}".format(p.price) }}{% else %}-{% endif %}</td>
+          <td class="num">{{ p.sold or '-' }}</td>
+          <td class="num">{{ p.rating or '-' }}</td>
           <td><span class="badge badge-{{ p.status }}">{{ p.status }}</span></td>
           <td>
             {% if p.latest_version %}
-              <a href="/products/{{ p.id }}/prompts/{{ p.latest_version }}" style="font-size:0.8rem; font-weight:600;">v{{ p.latest_version }}</a>
+              <a href="/products/{{ p.id }}/prompts/{{ p.latest_version }}" style="font-size:0.8rem; font-weight:600; color:var(--accent); text-decoration:none;">v{{ p.latest_version }}</a>
             {% else %}
               -
             {% endif %}
           </td>
-          <td style="white-space:nowrap;">
+          <td style="white-space:nowrap; text-align:right;">
             <a href="/products/{{ p.id }}" class="btn btn-secondary btn-sm">Detail</a>
             <form method="post" action="/products/{{ p.id }}/delete" onsubmit="return confirm('Hapus produk ini?');" style="display:inline; margin-left:4px;">
-              <button type="submit" class="btn btn-sm" style="background:#dc2626; border-color:#dc2626; color:#fff;">Hapus</button>
+              <button type="submit" class="btn btn-danger btn-sm">Hapus</button>
             </form>
           </td>
         </tr>
         {% else %}
         <tr>
-          <td colspan="8" style="text-align:center; padding:24px; color:var(--text-muted);">
-            Belum ada produk. Silakan <a href="/products/new">tambah produk</a>.
+          <td colspan="8" style="text-align:center; padding:32px; color:var(--text-muted);">
+            Belum ada produk pada filter ini. <button type="button" class="btn btn-secondary btn-sm" style="margin-left:6px;" onclick="openAddProductDialog()">+ Tambah produk baru</button>
           </td>
         </tr>
         {% endfor %}

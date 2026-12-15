@@ -328,7 +328,8 @@ def test_product_detail_shows_tiktok_form(client):
     res = client.get(f"/products/{prod_id}")
     assert res.status_code == 200
     assert "TikTok Product ID" in res.text
-    assert "Buat Batch Jadwal Post" in res.text
+    assert "/schedules" in res.text
+    assert "Buat Batch Jadwal Post" not in res.text
 
 
 def test_save_tiktok_info_endpoint(client):
@@ -886,3 +887,56 @@ def test_reschedule_all_failed_endpoint(client, tmp_path):
     )
     assert bad.status_code == 303
     assert "/schedules?error=" in bad.headers["location"]
+
+
+def test_rolling_schedule_endpoint_interleaves_products(client, monkeypatch, tmp_path):
+    import config
+    import tiktok_uploader
+
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+    monkeypatch.setattr(
+        tiktok_uploader,
+        "create_video_variation",
+        lambda inp, out, idx: __import__("shutil").copy2(inp, out) or out,
+    )
+
+    p1 = services.add_manual_product({"name": "Produk A"}, [])
+    p2 = services.add_manual_product({"name": "Produk B"}, [])
+    for pid in (p1, p2):
+        vdir = config.VIDEOS_DIR / str(pid) / "v1"
+        vdir.mkdir(parents=True, exist_ok=True)
+        (vdir / "final.mp4").write_bytes(b"video")
+
+    res = client.post(
+        "/schedules/rolling-create",
+        data={
+            "product_ids": [str(p1), str(p2)],
+            "slots_per_product": "2",
+            "rolling_start": "2035-01-01T08:00",
+            "rolling_interval_hours": "4",
+            "post_mode": "schedule",
+        },
+        follow_redirects=False,
+    )
+    assert res.status_code == 303
+    assert res.headers["location"] == "/schedules?created=4"
+
+    posts = sorted(services.list_scheduled_posts(), key=lambda r: r["scheduled_time"])
+    assert [(p["product_id"], p["scheduled_time"]) for p in posts] == [
+        (p1, "2035-01-01 08:00"),
+        (p2, "2035-01-01 12:00"),
+        (p1, "2035-01-01 16:00"),
+        (p2, "2035-01-01 20:00"),
+    ]
+
+
+def test_add_product_dialog_present_on_home_and_new_route(client):
+    home = client.get("/")
+    assert home.status_code == 200
+    assert 'id="add-product-dialog"' in home.text
+    assert "openAddProductDialog()" in home.text
+
+    new_page = client.get("/products/new")
+    assert new_page.status_code == 200
+    assert 'id="add-product-dialog"' not in new_page.text
+    assert 'id="tab-manual-btn"' in new_page.text

@@ -843,6 +843,40 @@ async def schedules_mass_create(request: Request):
         return RedirectResponse(url=f"/schedules?error={quote(str(e))}", status_code=303)
 
 
+@app.post("/schedules/rolling-create")
+async def schedules_rolling_create(request: Request):
+    from urllib.parse import quote
+
+    form = await request.form()
+    raw_ids = form.getlist("product_ids")
+    product_ids = [int(x) for x in raw_ids if str(x).isdigit()]
+    post_mode = str(form.get("post_mode") or "schedule").strip()
+    slots_per_product = int(form.get("slots_per_product") or 2)
+    rolling_start = str(form.get("rolling_start") or "").strip() or None
+    try:
+        rolling_interval_hours = float(form.get("rolling_interval_hours") or 4.0)
+    except ValueError:
+        rolling_interval_hours = 4.0
+
+    if not product_ids:
+        return RedirectResponse(
+            url=f"/schedules?error={quote('Pilih minimal 1 produk untuk dijadwalkan rolling.')}",
+            status_code=303,
+        )
+
+    try:
+        res = services.create_rolling_schedule(
+            product_ids=product_ids,
+            slots_per_product=slots_per_product,
+            start_time=rolling_start,
+            interval_hours=rolling_interval_hours,
+            post_mode=post_mode,
+        )
+        return RedirectResponse(url=f"/schedules?created={res['total_slots']}", status_code=303)
+    except Exception as e:
+        return RedirectResponse(url=f"/schedules?error={quote(str(e))}", status_code=303)
+
+
 @app.post("/schedules/execute-pending", response_class=HTMLResponse)
 def execute_pending_schedules_endpoint() -> HTMLResponse:
     job_id = jobs.submit(

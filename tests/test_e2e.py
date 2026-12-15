@@ -100,9 +100,9 @@ def test_e2e_full_journey(live_server):
         assert "Daftar Produk Affiliate" in page.title() or "Bot Affiliate" in page.title()
         assert page.locator("table").is_visible()
 
-        # 2. Buka halaman Tambah Produk
+        # 2. Buka dialog Tambah Produk
         page.click("text=+ Tambah Produk")
-        page.wait_for_url("**/products/new")
+        page.locator("#add-product-dialog").wait_for(state="visible")
 
         # 3. Klik tab Input Manual
         page.click("#tab-manual-btn")

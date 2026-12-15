@@ -32,7 +32,7 @@
 </div>
 
 <!-- Konsep Audio & Sound Marketing -->
-<div class="card" style="border-left: 4px solid #6366f1; background: #fafafa;">
+<div class="card" style="background:var(--surface-muted);">
   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
     <h3 style="margin:0; font-size:1rem; color:#4338ca;">🎵 Konsep Audio & Sound Marketing</h3>
     <span class="badge" style="background:{% if plan.has_voiceover %}#dbeafe; color:#1e40af;{% else %}#e0e7ff; color:#3730a3;{% endif %}">
@@ -168,7 +168,7 @@
 </div>
 
 <!-- Scenes List -->
-<h3 style="margin:20px 0 12px 0;">Daftar Scene Video ({{ plan.scenes|length }} Scene) <span style="font-size:0.75rem; font-weight:normal; color:#16a34a; background:#dcfce7; padding:2px 8px; border-radius:12px; margin-left:8px;">✓ 100% Faceless Concept</span></h3>
+<h3 style="margin:20px 0 12px 0;">Daftar Scene Video ({{ plan.scenes|length }} Scene) <span style="font-size:0.75rem; font-weight:normal; color:var(--success); background:var(--success-soft); padding:2px 8px; border-radius:12px; margin-left:8px;">✓ 100% Faceless Concept</span></h3>
 {% for sc in plan.scenes %}
   {% set sc_fp = sc.flow_prompt | tojson(indent=2) if sc.flow_prompt is mapping else sc.flow_prompt %}
   {% set scene_copy = {
@@ -187,7 +187,7 @@
         <span>Scene {{ sc.scene_no }} ({{ sc.duration_sec }}s)</span>
         {% if sc.story_stage %}
           {% set st = sc.story_stage|lower %}
-          <span class="badge" style="font-size:0.68rem; text-transform:uppercase; {% if st == 'hook' %}background:#dbeafe; color:#1e40af;{% elif st == 'masalah' %}background:#fee2e2; color:#991b1b;{% elif st == 'solusi' %}background:#dcfce7; color:#166534;{% else %}background:#fef3c7; color:#92400e;{% endif %}">
+          <span class="badge" style="font-size:0.75rem; text-transform:uppercase; {% if st == 'hook' %}background:var(--info-soft); color:var(--info); border-color:rgba(96,165,250,0.35);{% elif st == 'masalah' %}background:var(--danger-soft); color:var(--danger); border-color:rgba(248,113,113,0.35);{% elif st == 'solusi' %}background:var(--success-soft); color:var(--success); border-color:rgba(62,207,142,0.35);{% else %}background:var(--warning-soft); color:var(--warning); border-color:rgba(251,191,36,0.35);{% endif %}">
             {{ st }}
           </span>
         {% endif %}
@@ -196,16 +196,16 @@
         <a href="/images/{{ product.id }}/{{ sc.reference_image }}" target="_blank" rel="noopener noreferrer" title="Buka foto referensi HD di tab baru">
           <img src="/images/{{ product.id }}/{{ sc.reference_image }}" class="thumbnail-md" alt="Ref Image" style="cursor:zoom-in;">
         </a>
-        <div style="font-size:0.7rem; color:#16a34a; font-weight:600; margin-top:4px;">
+        <div style="font-size:0.76rem; color:var(--success); font-weight:600; margin-top:4px;">
           ✓ Pakai foto asli ({{ sc.reference_image }})
         </div>
       {% else %}
-        <div class="thumbnail-md" style="display:flex; align-items:center; justify-content:center; text-align:center; font-size:0.75rem; color:var(--text-muted); background:#f1f5f9; padding:8px;">
+        <div class="thumbnail-md" style="display:flex; align-items:center; justify-content:center; text-align:center; font-size:0.76rem; color:var(--text-muted); background:var(--surface-muted); padding:8px;">
           AI Clip (Google Flow/Veo)
         </div>
       {% endif %}
       <form method="post" action="/products/{{ product.id }}/prompts/{{ prompt_rec.version }}/scenes/{{ sc.scene_no }}/reference" style="margin-top:6px;">
-        <select name="reference_image" class="form-control" style="font-size:0.72rem; padding:3px 6px;" onchange="this.form.submit()">
+        <select name="reference_image" class="form-control" style="font-size:0.76rem; padding:4px 6px;" onchange="this.form.submit()">
           <option value="" {% if sc.visual_type != 'product_photo' or not sc.reference_image %}selected{% endif %}>AI Clip (Tanpa Foto)</option>
           {% for img in product.images %}
             {% set fname = img.local_path.replace('\\', '/').split('/')[-1] %}
@@ -224,7 +224,7 @@
           <span style="font-size:0.75rem; font-weight:700; color:var(--text-muted);">FLOW PROMPT (JSON FORMAT):</span>
           <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ scene_copy | tojson(indent=2) | forceescape }}">Copy JSON</button>
         </div>
-        <div class="text-box" style="font-family:monospace; font-size:0.8rem; background:#f8fafc; border:1px solid var(--border); padding:8px; border-radius:4px; white-space:pre-wrap; word-break:break-word;">
+        <div class="text-box" style="font-family:monospace; font-size:0.8rem; background:var(--surface-muted); border:1px solid var(--border); padding:8px; border-radius:4px; white-space:pre-wrap; word-break:break-word;">
           {{ sc_fp }}
         </div>
       </div>
@@ -300,7 +300,7 @@
     <div><strong>Caption Hook:</strong> {{ cap_hook }}</div>
     <div><strong>CTA:</strong> {{ plan.cta }}</div>
   </div>
-  <p style="font-size:0.9rem; white-space:pre-line; background:#f8fafc; border:1px solid var(--border); padding:12px; border-radius:6px; line-height:1.6;">
+  <p style="font-size:0.9rem; white-space:pre-line; background:var(--surface-muted); border:1px solid var(--border); padding:12px; border-radius:6px; line-height:1.6;">
 {{ full_caption_block }}
   </p>
 </div>

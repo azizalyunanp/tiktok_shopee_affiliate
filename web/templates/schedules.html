@@ -3,11 +3,11 @@
 {% block title %}Jadwal Post TikTok{% endblock %}
 
 {% block content %}
-<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+<div class="page-header">
   <div>
-    <h2 style="margin-bottom:4px;">📅 Jadwal Post TikTok Studio</h2>
-    <p style="font-size:0.85rem; color:var(--text-muted); margin:0;">
-      Antrean upload otomatis ke TikTok Studio dengan tautan produk Showcase (keranjang kuning).
+    <h2>Jadwal Post TikTok Studio</h2>
+    <p class="page-subtitle">
+      Antrean upload otomatis ke TikTok Studio dengan tautan produk Showcase.
     </p>
   </div>
   <div id="tiktok-login-status">
@@ -38,17 +38,17 @@
 </div>
 
 {% if created_slots %}
-  <div style="background:#dcfce7; border:1px solid #bbf7d0; color:#166534; padding:10px 14px; border-radius:6px; margin-bottom:16px; font-size:0.875rem;">
+  <div style="background:var(--success-soft); border:1px solid rgba(62,207,142,0.35); color:var(--success); padding:10px 14px; border-radius:6px; margin-bottom:16px; font-size:0.875rem;">
     ✓ Berhasil membuat <strong>{{ created_slots }} slot</strong> jadwal ke antrean TikTok Studio!
   </div>
 {% endif %}
 {% if rescheduled_count %}
-  <div style="background:#dcfce7; border:1px solid #bbf7d0; color:#166534; padding:10px 14px; border-radius:6px; margin-bottom:16px; font-size:0.875rem;">
+  <div style="background:var(--success-soft); border:1px solid rgba(62,207,142,0.35); color:var(--success); padding:10px 14px; border-radius:6px; margin-bottom:16px; font-size:0.875rem;">
     ✓ Berhasil menjadwalkan ulang <strong>{{ rescheduled_count }} jadwal gagal</strong> ke status pending!
   </div>
 {% endif %}
 {% if mass_error %}
-  <div style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:10px 14px; border-radius:6px; margin-bottom:16px; font-size:0.875rem;">
+  <div style="background:var(--danger-soft); border:1px solid rgba(248,113,113,0.35); color:var(--danger); padding:10px 14px; border-radius:6px; margin-bottom:16px; font-size:0.875rem;">
     ⚠ Gagal menjadwalkan massal: {{ mass_error }}
   </div>
 {% endif %}
@@ -64,7 +64,7 @@
   </p>
 
   <form id="mass-schedule-form" method="post" action="/schedules/mass-create">
-    <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:12px; padding:10px; background:#f8fafc; border:1px solid var(--border); border-radius:6px;">
+    <div class="toolbar-box" style="margin-bottom:12px;">
       <div>
         <label style="display:block; font-size:0.75rem; font-weight:600; margin-bottom:3px;">Tanggal Mulai</label>
         <input type="date" name="start_date" value="{{ default_start_date }}" class="form-control" style="font-size:0.82rem; padding:5px 8px;">
@@ -87,14 +87,13 @@
       </div>
       <div style="display:flex; gap:8px; align-items:center;">
         <button type="button"
-                class="btn btn-sm"
-                style="background:#4f46e5; border-color:#4f46e5;"
+                class="btn btn-secondary btn-sm"
                 hx-post="/schedules/ai-recommend"
                 hx-include="#mass-schedule-form"
                 hx-target="#mass-schedule-body"
                 hx-swap="innerHTML"
                 hx-indicator="#ai-busy">
-          ✨ Cek Rekomendasi Jam AI
+          Cek Rekomendasi Jam AI
         </button>
         <span id="ai-busy" class="htmx-indicator" style="font-size:0.75rem; color:var(--text-muted);">menganalisis…</span>
       </div>
@@ -113,9 +112,20 @@
           Batal Pilih Semua
         </button>
       </div>
-      <button type="submit" class="btn btn-sm">
-        📅 Buat Semua Jadwal
-      </button>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <div class="toolbar-box" style="padding:5px 8px; gap:6px; align-items:center;">
+          <label style="font-size:0.75rem; font-weight:600;">Mulai Rolling:</label>
+          <input type="datetime-local" name="rolling_start" value="{{ default_reschedule_start }}" class="form-control" style="font-size:0.78rem; padding:3px 6px; width:auto;">
+          <label style="font-size:0.75rem; font-weight:600;">Jeda (jam):</label>
+          <input type="number" name="rolling_interval_hours" value="4" min="0.5" max="24" step="0.5" class="form-control" style="width:64px; font-size:0.78rem; padding:3px 6px;">
+          <button type="submit" formaction="/schedules/rolling-create" class="btn btn-accent btn-sm">
+            Buat Jadwal Rolling (A &rarr; B &rarr; C)
+          </button>
+        </div>
+        <button type="submit" class="btn btn-sm">
+          Buat Semua Jadwal
+        </button>
+      </div>
     </div>
   </form>
 </div>
@@ -144,13 +154,13 @@
           ↻ Coba Lagi Semua Gagal ({{ failed_count }})
         </button>
         <details style="display:inline-block; position:relative;">
-          <summary class="btn btn-secondary btn-sm" style="list-style:none; cursor:pointer; color:#b45309; border-color:#fcd34d; background:#fffbeb;">
+          <summary class="btn btn-warning btn-sm" style="list-style:none; cursor:pointer;">
             🕒 Reschedule Semua Gagal ({{ failed_count }})
           </summary>
           <form method="post"
                 action="/schedules/reschedule-failed"
                 onsubmit="return confirm('Jadwalkan ulang {{ failed_count }} jadwal yang gagal ke status pending?');"
-                style="position:absolute; right:0; top:calc(100% + 6px); z-index:20; background:#fff; border:1px solid var(--border); border-radius:8px; padding:10px; box-shadow:0 4px 12px rgba(0,0,0,0.12); display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap; min-width:300px;">
+                style="position:absolute; right:0; top:calc(100% + 6px); z-index:20; background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:10px; box-shadow:0 8px 24px rgba(0,0,0,0.45); display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap; min-width:300px;">
             <div>
               <label style="display:block; font-size:0.72rem; font-weight:600; margin-bottom:3px;">Mulai Tayang</label>
               <input type="datetime-local"

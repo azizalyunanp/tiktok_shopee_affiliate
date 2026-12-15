@@ -672,32 +672,75 @@ def _set_schedule_time(page: Page, scheduled_time: datetime | str) -> None:
 
 def _enable_ai_disclosure(page: Page) -> bool:
     """
-    Aktifkan label konten AI bila TikTok Studio menampilkannya.
-    Beberapa akun/region tidak punya toggle ini -> no-op.
+    Aktifkan label konten AI (AI-generated content) bila TikTok Studio menampilkannya.
+    Mendukung komponen role="switch" maupun input[type="checkbox"] tersembunyi.
     """
     try:
-        more_btn = page.locator('button:has-text("Tampilkan lebih banyak"), button:has-text("Show more")').first
+        more_btn = page.locator(
+            'button, [role="button"], span, div'
+        ).filter(
+            has_text=re.compile(
+                r"^\s*(Tampilkan lebih banyak|Lihat selengkapnya|Show more|See more)\s*$",
+                re.I,
+            )
+        ).first
         if more_btn.count() and more_btn.is_visible():
+            more_btn.scroll_into_view_if_needed()
             more_btn.click(timeout=3000)
             page.wait_for_timeout(1200)
     except Exception:
         pass
 
     try:
-        labels = page.locator('text=/AI-generated|dibuat dengan AI|konten AI|Konten yang dihasilkan AI/i')
+        labels = page.locator(
+            "text=/AI-generated|Konten buatan AI|Konten yang dihasilkan AI|dibuat dengan AI|konten AI/i"
+        )
         for i in range(min(labels.count(), 5)):
             node = labels.nth(i)
             if not node.is_visible():
                 continue
-            container = node.locator("xpath=ancestor::*[.//input[@type='checkbox']][1]")
-            switch = container.locator('input[type="checkbox"]').first
-            if not switch.count() or not switch.is_visible():
+            try:
+                node.scroll_into_view_if_needed()
+            except Exception:
+                pass
+            container = node.locator(
+                "xpath=ancestor::*[.//*[@role='switch'] or .//input[@type='checkbox']][1]"
+            )
+            if not container.count():
                 continue
-            if not switch.is_checked():
-                switch.check(force=True)
-                page.wait_for_timeout(1000)
-                logger.info("Label konten AI diaktifkan.")
-            return True
+
+            sw = container.locator('[role="switch"]').first
+            if sw.count():
+                if (sw.get_attribute("aria-checked") or "").lower() == "true":
+                    return True
+                try:
+                    sw.scroll_into_view_if_needed()
+                except Exception:
+                    pass
+                sw.click(force=True)
+                page.wait_for_timeout(800)
+                if (sw.get_attribute("aria-checked") or "").lower() == "true":
+                    logger.info("Label konten AI (switch) diaktifkan.")
+                    return True
+
+            cb = container.locator('input[type="checkbox"]').first
+            if cb.count():
+                if cb.is_checked():
+                    return True
+                try:
+                    cb.check(force=True)
+                except Exception:
+                    pass
+                page.wait_for_timeout(500)
+                if not cb.is_checked():
+                    try:
+                        cb.locator("xpath=..").click(force=True)
+                        page.wait_for_timeout(800)
+                    except Exception:
+                        pass
+                if cb.is_checked():
+                    logger.info("Label konten AI (checkbox) diaktifkan.")
+                    return True
     except Exception as e:
         logger.warning("Toggle AI disclosure tidak tersedia/diaktifkan: %s", e)
     return False

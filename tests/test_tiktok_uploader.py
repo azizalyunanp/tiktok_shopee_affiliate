@@ -269,3 +269,89 @@ def test_schedule_trigger_regexes_match_new_tux_ui():
     assert tiktok_uploader._TIME_TRIGGER_RE.match(" 07:30 ")
     assert not tiktok_uploader._TIME_TRIGGER_RE.match("Dec 13, 2026")
     assert not tiktok_uploader._TIME_TRIGGER_RE.match("(GMT+7) Local Time")
+
+
+def test_enable_ai_disclosure_supports_role_switch_and_hidden_checkbox():
+    class FakeSwitch:
+        def __init__(self, checked: bool = False):
+            self.checked = checked
+            self.clicked = 0
+
+        def count(self) -> int:
+            return 1
+
+        def get_attribute(self, name: str) -> str:
+            return "true" if (name == "aria-checked" and self.checked) else "false"
+
+        def scroll_into_view_if_needed(self) -> None:
+            pass
+
+        def click(self, force: bool = False) -> None:
+            self.clicked += 1
+            self.checked = True
+
+    class FakeEmpty:
+        def count(self) -> int:
+            return 0
+
+        @property
+        def first(self):
+            return self
+
+    class FakeContainer:
+        def __init__(self, sw: FakeSwitch):
+            self._sw = sw
+
+        def count(self) -> int:
+            return 1
+
+        def locator(self, sel: str):
+            if "switch" in sel:
+                class Wrap:
+                    def __init__(self, s):
+                        self.first = s
+                return Wrap(self._sw)
+            return FakeEmpty()
+
+    class FakeNode:
+        def __init__(self, sw: FakeSwitch):
+            self._sw = sw
+
+        def is_visible(self) -> bool:
+            return True
+
+        def scroll_into_view_if_needed(self) -> None:
+            pass
+
+        def locator(self, sel: str):
+            return FakeContainer(self._sw)
+
+    class FakeLabels:
+        def __init__(self, sw: FakeSwitch):
+            self._sw = sw
+
+        def count(self) -> int:
+            return 1
+
+        def nth(self, idx: int):
+            return FakeNode(self._sw)
+
+    class FakePage:
+        def __init__(self, sw: FakeSwitch):
+            self._sw = sw
+
+        def wait_for_timeout(self, ms: int) -> None:
+            pass
+
+        def locator(self, sel: str):
+            if "AI-generated" in sel:
+                return FakeLabels(self._sw)
+            class NoMore:
+                def filter(self, **kw):
+                    return FakeEmpty()
+            return NoMore()
+
+    sw = FakeSwitch(checked=False)
+    assert tiktok_uploader._enable_ai_disclosure(FakePage(sw)) is True
+    assert sw.clicked == 1
+    assert sw.checked is True

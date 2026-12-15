@@ -749,6 +749,56 @@ def create_mass_schedule(
     }
 
 
+def create_rolling_schedule(
+    product_ids: list[int],
+    slots_per_product: int = 2,
+    start_time: str | None = None,
+    interval_hours: float = 4.0,
+    post_mode: str = "schedule",
+    db_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Buat jadwal rolling (A -> B -> C -> A) agar produk berbeda tayang bergantian."""
+    if not product_ids:
+        raise ValidationError("Pilih minimal 1 produk untuk dijadwalkan rolling.")
+    if interval_hours <= 0:
+        raise ValidationError("Jeda antar-post rolling harus lebih dari 0 jam.")
+
+    slots_each = max(1, min(6, int(slots_per_product)))
+    unique_pids = list(dict.fromkeys(int(pid) for pid in product_ids))
+
+    now = datetime.now()
+    if start_time and start_time.strip():
+        raw = start_time.strip().replace("T", " ")
+        try:
+            cursor_dt = datetime.strptime(raw[:16], "%Y-%m-%d %H:%M")
+        except ValueError as e:
+            raise ValidationError("Format waktu mulai rolling harus YYYY-MM-DD HH:MM.") from e
+    else:
+        cursor_dt = (now + timedelta(hours=1)).replace(second=0, microsecond=0)
+        if cursor_dt.minute % 5 != 0:
+            cursor_dt += timedelta(minutes=5 - (cursor_dt.minute % 5))
+
+    with db_session(db_path) as conn:
+        rows = conn.execute(
+            "SELECT scheduled_time FROM scheduled_posts WHERE status IN ('pending', 'posting', 'scheduled') AND scheduled_time IS NOT NULL"
+        ).fetchall()
+    occupied = {str(r["scheduled_time"]).strip() for r in rows if r["scheduled_time"]}
+
+    per_product_times: dict[int, list[str]] = {pid: [] for pid in unique_pids}
+    step = timedelta(hours=float(interval_hours))
+    for _round in range(slots_each):
+        for pid in unique_pids:
+            while cursor_dt.strftime("%Y-%m-%d %H:%M") in occupied:
+                cursor_dt += step
+            slot_str = cursor_dt.strftime("%Y-%m-%d %H:%M")
+            occupied.add(slot_str)
+            per_product_times[pid].append(slot_str)
+            cursor_dt += step
+
+    items = [{"product_id": pid, "times": times} for pid, times in per_product_times.items() if times]
+    return create_mass_schedule(items=items, post_mode=post_mode, db_path=db_path)
+
+
 def _execute_schedules_by_status(
     target_status: str, db_path: Path | str | None = None
 ) -> dict[str, Any]:

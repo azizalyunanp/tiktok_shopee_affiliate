@@ -27,11 +27,15 @@
   <h3 style="margin-bottom:10px;">Konfigurasi Aktif</h3>
   <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px; font-size:0.875rem;">
     <div>
-      <div style="color:var(--text-muted); font-size:0.78rem;">Model (<code>CLAUDE_MODEL</code>)</div>
+      <div style="color:var(--text-muted); font-size:0.78rem;">Provider (<code>LLM_PROVIDER</code>)</div>
+      <div><code>{{ llm_provider }}</code> &middot; {{ provider_label }}</div>
+    </div>
+    <div>
+      <div style="color:var(--text-muted); font-size:0.78rem;">Model (<code>{{ model_label }}</code>)</div>
       <div><code>{{ model_name }}</code></div>
     </div>
     <div>
-      <div style="color:var(--text-muted); font-size:0.78rem;">Endpoint (<code>ANTHROPIC_BASE_URL</code>)</div>
+      <div style="color:var(--text-muted); font-size:0.78rem;">Endpoint / CLI (<code>{{ endpoint_label }}</code>)</div>
       <div><code>{{ base_url }}</code></div>
     </div>
   </div>

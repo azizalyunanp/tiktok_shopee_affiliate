@@ -47,6 +47,11 @@
     ✓ Berhasil menjadwalkan ulang <strong>{{ rescheduled_count }} jadwal gagal</strong> ke status pending!
   </div>
 {% endif %}
+{% if recovered_count is not none %}
+  <div style="background:var(--success-soft); border:1px solid rgba(62,207,142,0.35); color:var(--success); padding:10px 14px; border-radius:6px; margin-bottom:16px; font-size:0.875rem;">
+    ✓ Berhasil memulihkan <strong>{{ recovered_count }} jadwal macet</strong> dari status posting ke pending!
+  </div>
+{% endif %}
 {% if mass_error %}
   <div style="background:var(--danger-soft); border:1px solid rgba(248,113,113,0.35); color:var(--danger); padding:10px 14px; border-radius:6px; margin-bottom:16px; font-size:0.875rem;">
     ⚠ Gagal menjadwalkan massal: {{ mass_error }}
@@ -113,11 +118,15 @@
         </button>
       </div>
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-        <div class="toolbar-box" style="padding:5px 8px; gap:6px; align-items:center;">
+        <div class="toolbar-box" style="padding:5px 8px; gap:6px; align-items:center; flex-wrap:wrap;">
           <label style="font-size:0.75rem; font-weight:600;">Mulai Rolling:</label>
           <input type="datetime-local" name="rolling_start" value="{{ default_reschedule_start }}" class="form-control" style="font-size:0.78rem; padding:3px 6px; width:auto;">
           <label style="font-size:0.75rem; font-weight:600;">Jeda (jam):</label>
           <input type="number" name="rolling_interval_hours" value="4" min="0.5" max="24" step="0.5" class="form-control" style="width:64px; font-size:0.78rem; padding:3px 6px;">
+          <label style="font-size:0.74rem; display:inline-flex; align-items:center; gap:4px; cursor:pointer;" title="Jika dicentang, produk A dengan 3 final.mp4 dapat 3 slot dan produk B dengan 2 final.mp4 dapat 2 slot">
+            <input type="checkbox" name="auto_match_videos" value="1">
+            Ikut jumlah video
+          </label>
           <button type="submit" formaction="/schedules/rolling-create" class="btn btn-accent btn-sm">
             Buat Jadwal Rolling (A &rarr; B &rarr; C)
           </button>
@@ -132,8 +141,22 @@
 
 <div class="card">
   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
-    <h3 style="margin:0;">Daftar Antrean ({{ posts|length }})</h3>
+    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+      <h3 style="margin:0;">Daftar Antrean ({{ posts|length }})</h3>
+      {% if ai_label_enabled %}
+        <span class="badge badge-posted" title="TIKTOK_AI_LABEL=1 aktif di .env">✓ Label Konten AI Otomatis</span>
+      {% else %}
+        <span class="badge" style="background:#fef3c7; color:#92400e;" title="TIKTOK_AI_LABEL=0 di .env">Label Konten AI Nonaktif</span>
+      {% endif %}
+    </div>
     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+      {% if stale_posting_count > 0 %}
+        <form method="post" action="/schedules/recover-stale" style="margin:0;" onsubmit="return confirm('Pulihkan {{ stale_posting_count }} jadwal yang macet di status posting ke pending?');">
+          <button type="submit" class="btn btn-warning btn-sm">
+            🛠 Pulihkan Macet ({{ stale_posting_count }})
+          </button>
+        </form>
+      {% endif %}
       {% if pending_count > 0 %}
         <button type="button"
                 class="btn btn-sm"

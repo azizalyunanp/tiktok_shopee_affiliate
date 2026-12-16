@@ -940,3 +940,95 @@ def test_add_product_dialog_present_on_home_and_new_route(client):
     assert new_page.status_code == 200
     assert 'id="add-product-dialog"' not in new_page.text
     assert 'id="tab-manual-btn"' in new_page.text
+
+
+def test_rolling_schedule_auto_match_videos_3_plus_2(client, tmp_path, monkeypatch):
+    import config
+    import services
+
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+    p_a = services.add_manual_product({"name": "Produk A"}, [])
+    p_b = services.add_manual_product({"name": "Produk B"}, [])
+
+    for ver in (1, 2, 3):
+        vdir = config.VIDEOS_DIR / str(p_a) / f"v{ver}"
+        vdir.mkdir(parents=True, exist_ok=True)
+        (vdir / "final.mp4").write_bytes(f"a-{ver}".encode())
+    for ver in (1, 2):
+        vdir = config.VIDEOS_DIR / str(p_b) / f"v{ver}"
+        vdir.mkdir(parents=True, exist_ok=True)
+        (vdir / "final.mp4").write_bytes(f"b-{ver}".encode())
+
+    res = client.post(
+        "/schedules/rolling-create",
+        data={
+            "product_ids": [str(p_a), str(p_b)],
+            "slots_per_product": "1",
+            "auto_match_videos": "1",
+            "rolling_start": "2035-02-01T08:00",
+            "rolling_interval_hours": "4",
+            "post_mode": "schedule",
+        },
+        follow_redirects=False,
+    )
+    assert res.status_code == 303
+    assert res.headers["location"] == "/schedules?created=5"
+
+    posts = sorted(services.list_scheduled_posts(), key=lambda r: r["scheduled_time"])
+    assert [(p["product_id"], p["video_path"].split("/")[-2]) for p in posts] == [
+        (p_a, "v1"),
+        (p_b, "v1"),
+        (p_a, "v2"),
+        (p_b, "v2"),
+        (p_a, "v3"),
+    ]
+
+
+def test_schedule_inline_update_and_recover_stale(client, tmp_path, monkeypatch):
+    import config
+    import db
+    import services
+
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+    pid = services.add_manual_product({"name": "Produk UI Edit"}, [])
+    for ver in (1, 2):
+        vdir = config.VIDEOS_DIR / str(pid) / f"v{ver}"
+        vdir.mkdir(parents=True, exist_ok=True)
+        (vdir / "final.mp4").write_bytes(f"v{ver}".encode())
+
+    b = services.create_schedule_batch(pid, slot_count=1, start_time="2035-03-01 09:00")
+    post_id = b["slots"][0]["id"]
+
+    with db.db_session() as conn:
+        conn.execute("UPDATE scheduled_posts SET status = 'posting' WHERE id = ?", (post_id,))
+
+    rec = client.post("/schedules/recover-stale", follow_redirects=False)
+    assert rec.status_code == 303
+    assert rec.headers["location"] == "/schedules?recovered=1"
+
+    v2_path = str(config.VIDEOS_DIR / str(pid) / "v2" / "final.mp4")
+    upd = client.post(
+        f"/schedules/{post_id}/update",
+        data={
+            "scheduled_time": "2035-03-02T20:15",
+            "caption": "Caption baru via HTMX",
+            "video_path": v2_path,
+        },
+    )
+    assert upd.status_code == 200
+    assert "2035-03-02 20:15" in upd.text
+    assert "Caption baru via HTMX" in upd.text
+
+
+def test_ai_health_page_shows_agy_config(client, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "agy")
+    monkeypatch.setenv("AGY_BIN", "agy")
+    monkeypatch.setenv("AGY_MODEL", "gemini-4-hydrogen")
+    monkeypatch.setenv("AGY_EFFORT", "medium")
+
+    res = client.get("/ai-health")
+    assert res.status_code == 200
+    assert "Antigravity CLI (agy)" in res.text
+    assert "gemini-4-hydrogen" in res.text
+    assert "effort: medium" in res.text
+    assert "CLAUDE_MODEL" not in res.text

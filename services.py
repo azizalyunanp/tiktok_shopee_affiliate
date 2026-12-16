@@ -433,7 +433,32 @@ def create_schedule_batch(
 
     tiktok_pid = (prod.get("tiktok_product_id") or "").strip() or None
 
-    # Ambil prompt terbaru untuk caption context
+    # Ambil semua prompt per versi agar caption/hook bisa sinkron dengan video v1/v2/v3
+    prompts_by_ver: dict[int, dict[str, Any]] = {}
+    with db_session(db_path) as conn:
+        vp_rows = conn.execute(
+            "SELECT version, plan_json FROM video_prompts WHERE product_id = ? ORDER BY version DESC",
+            (product_id,),
+        ).fetchall()
+        used_rows = conn.execute(
+            """
+            SELECT video_path FROM scheduled_posts
+            WHERE product_id = ? AND status IN ('pending', 'posting', 'scheduled', 'posted', 'draft')
+            """,
+            (product_id,),
+        ).fetchall()
+
+    for vr in vp_rows:
+        try:
+            prompts_by_ver[int(vr["version"])] = json.loads(vr["plan_json"])
+        except Exception:
+            continue
+
+    used_paths = {str(r["video_path"]) for r in used_rows if r["video_path"]}
+    unused_videos = [(v, p) for v, p in available if str(p) not in used_paths]
+    used_videos = [(v, p) for v, p in available if str(p) in used_paths]
+    ordered_available = unused_videos + used_videos
+
     latest_prompt = get_prompt(product_id, db_path=db_path)
     plan = latest_prompt["plan"] if latest_prompt else {}
 
@@ -467,12 +492,28 @@ def create_schedule_batch(
         body = f"{cap_hook}\n\n{cap_text}".strip() if cap_hook and not cap_text.lower().startswith(cap_hook.lower()) else cap_text
         return f"{body}\n\n{cta}\n{hashtags}".strip()
 
+    def _format_plan_caption(plan_dict: dict[str, Any]) -> str | None:
+        if not isinstance(plan_dict, dict):
+            return None
+        cap_text = str(plan_dict.get("caption") or "").strip()
+        cap_hook = str(plan_dict.get("caption_hook") or plan_dict.get("hook") or "").strip()
+        if not cap_text and not cap_hook:
+            return None
+        hashtags = " ".join(str(h).strip() for h in (plan_dict.get("hashtags") or []) if str(h).strip())
+        cta = str(plan_dict.get("cta") or "").strip()
+        body = (
+            f"{cap_hook}\n\n{cap_text}".strip()
+            if cap_hook and not cap_text.lower().startswith(cap_hook.lower())
+            else (cap_text or cap_hook)
+        )
+        return "\n\n".join(part for part in (body, cta, hashtags) if part).strip()
+
     if custom_slots:
         for i, cs in enumerate(custom_slots):
             slots_info.append({
                 "slot_no": i + 1,
                 "scheduled_time": cs.get("scheduled_time"),
-                "caption": cs.get("caption") or _format_caption(i),
+                "caption": cs.get("caption"),
             })
         slot_count = len(slots_info)
     else:
@@ -489,21 +530,20 @@ def create_schedule_batch(
             slots_info.append({
                 "slot_no": i + 1,
                 "scheduled_time": slot_dt.strftime("%Y-%m-%d %H:%M"),
-                "caption": _format_caption(i),
+                "caption": None,
             })
 
-    # Persiapkan file video (variasi ffmpeg jika perlu)
+    # Persiapkan file video (prioritas versi yang belum pernah tayang + variasi ffmpeg jika perlu)
     import tiktok_uploader
 
     created_rows: list[dict[str, Any]] = []
     with db_session(db_path) as conn:
         for i, slot in enumerate(slots_info):
-            # Pilih video: gunakan versi berbeda jika ada, kalau slot > jumlah versi lakukan rotasi + variasi
-            if i < len(available):
-                video_ver, src_video = available[i]
+            if i < len(ordered_available):
+                video_ver, src_video = ordered_available[i]
                 target_video = src_video
             else:
-                video_ver, src_video = available[i % len(available)]
+                video_ver, src_video = ordered_available[i % len(ordered_available)]
                 var_dir = config.VIDEOS_DIR / str(product_id) / f"v{video_ver}" / "variations"
                 target_video = var_dir / f"slot_{slot['slot_no']}.mp4"
                 if not target_video.exists():
@@ -513,7 +553,10 @@ def create_schedule_batch(
                         logger.warning("Gagal membuat variasi video slot %d: %s", slot["slot_no"], e)
                         target_video = src_video
 
-            caption = slot["caption"] or captions[0].get("caption", prod["name"])
+            caption = slot["caption"]
+            if not caption:
+                ver_caption = _format_plan_caption(prompts_by_ver.get(video_ver, {})) if i < len(ordered_available) else None
+                caption = ver_caption or _format_caption(i) or captions[0].get("caption", prod["name"])
             cursor = conn.execute(
                 """
                 INSERT INTO scheduled_posts (
@@ -579,7 +622,18 @@ def list_scheduled_posts(
 
     with db_session(db_path) as conn:
         rows = conn.execute(query, params).fetchall()
-        return [dict(r) for r in rows]
+        items = [dict(r) for r in rows]
+
+    vid_cache: dict[int, list[dict[str, str]]] = {}
+    for item in items:
+        pid = int(item["product_id"])
+        if pid not in vid_cache:
+            vid_cache[pid] = [
+                {"label": f"v{v}/final.mp4", "path": str(p)}
+                for v, p in _find_available_videos(pid, db_path=db_path)
+            ]
+        item["available_videos"] = vid_cache[pid]
+    return items
 
 
 def get_scheduled_post(post_id: int, db_path: Path | str | None = None) -> dict[str, Any] | None:
@@ -593,7 +647,14 @@ def get_scheduled_post(post_id: int, db_path: Path | str | None = None) -> dict[
             """,
             (post_id,),
         ).fetchone()
-        return dict(row) if row else None
+        if not row:
+            return None
+        post = dict(row)
+    post["available_videos"] = [
+        {"label": f"v{v}/final.mp4", "path": str(p)}
+        for v, p in _find_available_videos(int(post["product_id"]), db_path=db_path)
+    ]
+    return post
 
 
 def execute_scheduled_post(post_id: int, db_path: Path | str | None = None) -> dict[str, Any]:
@@ -623,6 +684,7 @@ def execute_scheduled_post(post_id: int, db_path: Path | str | None = None) -> d
             product_name=post.get("product_name"),
             post_mode=post.get("post_mode", "schedule"),
             scheduled_time=post.get("scheduled_time"),
+            ai_label=config.TIKTOK_AI_LABEL,
         )
 
         final_status = res.get("status", "scheduled")
@@ -755,6 +817,8 @@ def create_rolling_schedule(
     start_time: str | None = None,
     interval_hours: float = 4.0,
     post_mode: str = "schedule",
+    auto_match_videos: bool = False,
+    per_product_slots: dict[int, int] | None = None,
     db_path: Path | str | None = None,
 ) -> dict[str, Any]:
     """Buat jadwal rolling (A -> B -> C -> A) agar produk berbeda tayang bergantian."""
@@ -763,8 +827,18 @@ def create_rolling_schedule(
     if interval_hours <= 0:
         raise ValidationError("Jeda antar-post rolling harus lebih dari 0 jam.")
 
-    slots_each = max(1, min(6, int(slots_per_product)))
+    slots_each = max(1, min(6, int(slots_per_product))) if not auto_match_videos else 1
     unique_pids = list(dict.fromkeys(int(pid) for pid in product_ids))
+
+    target_counts: dict[int, int] = {}
+    for pid in unique_pids:
+        if per_product_slots and pid in per_product_slots:
+            target_counts[pid] = max(1, min(12, int(per_product_slots[pid])))
+        elif auto_match_videos:
+            vids = _find_available_videos(pid, db_path=db_path)
+            target_counts[pid] = max(1, min(12, len(vids)))
+        else:
+            target_counts[pid] = slots_each
 
     now = datetime.now()
     if start_time and start_time.strip():
@@ -786,8 +860,11 @@ def create_rolling_schedule(
 
     per_product_times: dict[int, list[str]] = {pid: [] for pid in unique_pids}
     step = timedelta(hours=float(interval_hours))
-    for _round in range(slots_each):
+    max_rounds = max(target_counts.values())
+    for _round in range(max_rounds):
         for pid in unique_pids:
+            if len(per_product_times[pid]) >= target_counts[pid]:
+                continue
             while cursor_dt.strftime("%Y-%m-%d %H:%M") in occupied:
                 cursor_dt += step
             slot_str = cursor_dt.strftime("%Y-%m-%d %H:%M")
@@ -799,10 +876,74 @@ def create_rolling_schedule(
     return create_mass_schedule(items=items, post_mode=post_mode, db_path=db_path)
 
 
+def recover_stale_posting_schedules(db_path: Path | str | None = None) -> int:
+    """Pulihkan jadwal yang macet di status 'posting' kembali ke 'pending'."""
+    with db_session(db_path) as conn:
+        cursor = conn.execute(
+            """
+            UPDATE scheduled_posts
+            SET status = 'pending',
+                result_message = 'Dipulihkan dari status posting macet'
+            WHERE status = 'posting'
+            """
+        )
+        return int(cursor.rowcount or 0)
+
+
+def update_scheduled_post(
+    post_id: int,
+    scheduled_time: str | None = None,
+    caption: str | None = None,
+    video_path: str | None = None,
+    db_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Edit jam tayang, caption, atau file video pada jadwal berstatus pending/failed."""
+    post = get_scheduled_post(post_id, db_path=db_path)
+    if not post:
+        raise ValidationError(f"Jadwal #{post_id} tidak ditemukan.")
+    if post["status"] not in ("pending", "failed"):
+        raise ValidationError(
+            f"Jadwal #{post_id} berstatus '{post['status']}' dan tidak bisa diedit."
+        )
+
+    updates: dict[str, Any] = {}
+    if scheduled_time is not None:
+        raw = scheduled_time.strip().replace("T", " ")
+        try:
+            dt = datetime.strptime(raw[:16], "%Y-%m-%d %H:%M")
+        except ValueError as e:
+            raise ValidationError("Format waktu jadwal harus YYYY-MM-DD HH:MM.") from e
+        updates["scheduled_time"] = dt.strftime("%Y-%m-%d %H:%M")
+
+    if caption is not None:
+        clean_cap = caption.strip()
+        if not clean_cap:
+            raise ValidationError("Caption tidak boleh kosong.")
+        updates["caption"] = clean_cap
+
+    if video_path is not None and video_path.strip():
+        cand = Path(video_path.strip())
+        if not cand.exists() or not cand.is_file() or cand.stat().st_size == 0:
+            raise ValidationError(f"File video tidak ditemukan atau kosong: {video_path}")
+        updates["video_path"] = str(cand)
+
+    if not updates:
+        return post
+
+    set_clause = ", ".join(f"{k} = ?" for k in updates)
+    params = list(updates.values()) + [post_id]
+    with db_session(db_path) as conn:
+        conn.execute(f"UPDATE scheduled_posts SET {set_clause} WHERE id = ?", params)
+    return get_scheduled_post(post_id, db_path=db_path) or post
+
+
 def _execute_schedules_by_status(
     target_status: str, db_path: Path | str | None = None
 ) -> dict[str, Any]:
     """Jalankan semua antrean dengan status tertentu secara berurutan ke TikTok Studio."""
+    import random
+    import time
+
     with db_session(db_path) as conn:
         rows = conn.execute(
             "SELECT id FROM scheduled_posts WHERE status = ? ORDER BY scheduled_time ASC, id ASC",
@@ -812,13 +953,18 @@ def _execute_schedules_by_status(
     post_ids = [int(r["id"]) for r in rows]
     succeeded = 0
     failed = 0
-    for pid in post_ids:
+    delay_min = max(0.0, float(getattr(config, "TIKTOK_UPLOAD_DELAY_MIN", 15.0)))
+    delay_max = max(delay_min, float(getattr(config, "TIKTOK_UPLOAD_DELAY_MAX", 45.0)))
+
+    for idx, pid in enumerate(post_ids):
         try:
             execute_scheduled_post(pid, db_path=db_path)
             succeeded += 1
         except Exception as e:
             logger.warning("Gagal eksekusi scheduled post #%d: %s", pid, e)
             failed += 1
+        if idx < len(post_ids) - 1 and delay_max > 0:
+            time.sleep(random.uniform(delay_min, delay_max))
 
     return {"total": len(post_ids), "succeeded": succeeded, "failed": failed}
 

@@ -524,13 +524,30 @@ def update_scene_reference_endpoint(
 
 @app.get("/ai-health", response_class=HTMLResponse)
 def ai_health_page(request: Request) -> HTMLResponse:
+    provider = config.get_llm_provider()
+    if provider == "agy":
+        effort = config.get_agy_effort() or "default"
+        ctx = {
+            "llm_provider": provider,
+            "provider_label": "Antigravity CLI (agy)",
+            "model_label": "AGY_MODEL",
+            "model_name": config.get_agy_model() or "agy-default",
+            "endpoint_label": "AGY_BIN / AGY_EFFORT",
+            "base_url": f"{config.get_agy_bin()} (effort: {effort})",
+        }
+    else:
+        ctx = {
+            "llm_provider": provider,
+            "provider_label": "Anthropic / Proxy API",
+            "model_label": "CLAUDE_MODEL",
+            "model_name": config.CLAUDE_MODEL,
+            "endpoint_label": "ANTHROPIC_BASE_URL",
+            "base_url": config.get_anthropic_base_url() or "https://api.anthropic.com",
+        }
     return templates.TemplateResponse(
         request=request,
         name="ai_health.html",
-        context={
-            "model_name": config.CLAUDE_MODEL,
-            "base_url": config.get_anthropic_base_url() or "https://api.anthropic.com",
-        },
+        context=ctx,
     )
 
 
@@ -731,6 +748,7 @@ def schedules_list(
     status: str | None = None,
     created: int | None = None,
     rescheduled: int | None = None,
+    recovered: int | None = None,
     error: str | None = None,
 ) -> HTMLResponse:
     import tiktok_uploader
@@ -740,6 +758,7 @@ def schedules_list(
     login_status = tiktok_uploader.check_tiktok_login_status()
     pending_count = sum(1 for p in posts if p.get("status") == "pending")
     failed_count = sum(1 for p in posts if p.get("status") == "failed")
+    stale_posting_count = sum(1 for p in posts if p.get("status") == "posting")
     default_re_dt = (datetime.now() + timedelta(hours=1)).replace(second=0, microsecond=0)
     if default_re_dt.minute % 5 != 0:
         default_re_dt += timedelta(minutes=5 - (default_re_dt.minute % 5))
@@ -756,9 +775,12 @@ def schedules_list(
             "checked_at": datetime.now().strftime("%H:%M:%S"),
             "created_slots": created,
             "rescheduled_count": rescheduled,
+            "recovered_count": recovered,
             "mass_error": error,
             "pending_count": pending_count,
             "failed_count": failed_count,
+            "stale_posting_count": stale_posting_count,
+            "ai_label_enabled": config.TIKTOK_AI_LABEL,
             "ai_summary": None,
             "ai_recommendations": {},
         },
@@ -852,6 +874,7 @@ async def schedules_rolling_create(request: Request):
     product_ids = [int(x) for x in raw_ids if str(x).isdigit()]
     post_mode = str(form.get("post_mode") or "schedule").strip()
     slots_per_product = int(form.get("slots_per_product") or 2)
+    auto_match_videos = str(form.get("auto_match_videos") or "").strip().lower() in ("1", "true", "on", "yes")
     rolling_start = str(form.get("rolling_start") or "").strip() or None
     try:
         rolling_interval_hours = float(form.get("rolling_interval_hours") or 4.0)
@@ -871,6 +894,7 @@ async def schedules_rolling_create(request: Request):
             start_time=rolling_start,
             interval_hours=rolling_interval_hours,
             post_mode=post_mode,
+            auto_match_videos=auto_match_videos,
         )
         return RedirectResponse(url=f"/schedules?created={res['total_slots']}", status_code=303)
     except Exception as e:
@@ -969,6 +993,39 @@ def reschedule_post_endpoint(
         request=request,
         name="partials/schedule_row.html",
         context={"post": updated},
+    )
+
+
+@app.post("/schedules/{post_id}/update", response_class=HTMLResponse)
+def update_post_endpoint(
+    request: Request,
+    post_id: int,
+    scheduled_time: str = Form(...),
+    caption: str = Form(...),
+    video_path: str = Form(""),
+) -> HTMLResponse:
+    try:
+        updated = services.update_scheduled_post(
+            post_id=post_id,
+            scheduled_time=scheduled_time,
+            caption=caption,
+            video_path=video_path or None,
+        )
+    except ValidationError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/schedule_row.html",
+        context={"post": updated},
+    )
+
+
+@app.post("/schedules/recover-stale")
+def recover_stale_schedules_endpoint() -> RedirectResponse:
+    count = services.recover_stale_posting_schedules()
+    return RedirectResponse(
+        url=f"/schedules?recovered={count}",
+        status_code=status.HTTP_303_SEE_OTHER,
     )
 
 

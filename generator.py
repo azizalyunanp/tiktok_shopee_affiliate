@@ -4,6 +4,8 @@ import base64
 import json
 import logging
 from pathlib import Path
+import subprocess
+from types import SimpleNamespace
 from typing import Any
 
 import anthropic
@@ -53,19 +55,146 @@ def _extract_json(text: str) -> dict[str, Any]:
     return json.loads(json_str)
 
 
+class _AgyMessagesNamespace:
+    """Adapter sinkron yang memanggil `agy -p` dengan antarmuka mirip `client.messages.create`."""
+
+    def __init__(
+        self,
+        agy_bin: str = "agy",
+        model: str = "",
+        effort: str = "",
+        default_timeout: float = 120.0,
+    ) -> None:
+        self.agy_bin = agy_bin
+        self.model = model
+        self.effort = effort
+        self.default_timeout = default_timeout
+
+    def create(
+        self,
+        *,
+        model: str = "",
+        max_tokens: int = 1024,
+        messages: list[dict[str, Any]],
+        system: str | None = None,
+        timeout: float | None = None,
+        **kwargs: Any,
+    ) -> SimpleNamespace:
+        parts: list[str] = []
+        if system:
+            parts.append(f"[SYSTEM INSTRUCTIONS]\n{system.strip()}")
+
+        for msg in messages:
+            role = str(msg.get("role") or "user").upper()
+            content = msg.get("content")
+            if isinstance(content, str):
+                parts.append(f"[{role}]\n{content}")
+            elif isinstance(content, list):
+                text_chunks = [
+                    str(item.get("text", ""))
+                    for item in content
+                    if isinstance(item, dict) and item.get("type") == "text" and item.get("text")
+                ]
+                if text_chunks:
+                    parts.append(f"[{role}]\n" + "\n".join(text_chunks))
+
+        full_prompt = "\n\n".join(parts).strip()
+        cmd = [
+            self.agy_bin,
+            "-p",
+            full_prompt,
+            "--output-format",
+            "text",
+            "--mode",
+            "auto",
+            "--dangerously-skip-permissions",
+            "--disable-slash-commands",
+        ]
+        chosen_model = self.model.strip()
+        if chosen_model:
+            cmd.extend(["--model", chosen_model])
+        chosen_effort = self.effort.strip()
+        if chosen_effort:
+            cmd.extend(["--effort", chosen_effort])
+
+        effective_timeout = float(timeout if timeout is not None else self.default_timeout)
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=effective_timeout,
+                check=False,
+            )
+        except FileNotFoundError as e:
+            raise GenerationError(
+                f"Binary '{self.agy_bin}' tidak ditemukan. Pastikan Antigravity CLI (`agy`) sudah terpasang."
+            ) from e
+        except subprocess.TimeoutExpired as e:
+            raise GenerationError(
+                f"Antigravity CLI (`agy`) timeout setelah {effective_timeout:.0f} detik."
+            ) from e
+
+        if proc.returncode != 0:
+            err_msg = (proc.stderr or proc.stdout or "").strip()
+            low = err_msg.lower()
+            if "sign in" in low or "login" in low or "unauthorized" in low:
+                raise GenerationError(
+                    "Akun Antigravity (`agy`) belum login atau sesi habis. Jalankan `agy login` di terminal."
+                )
+            raise GenerationError(f"Antigravity CLI (`agy`) gagal (exit {proc.returncode}): {err_msg[:300]}")
+
+        out_text = (proc.stdout or "").strip()
+        return SimpleNamespace(content=[SimpleNamespace(text=out_text)])
+
+
+class _AgyMessagesClient:
+    def __init__(
+        self,
+        agy_bin: str = "agy",
+        model: str = "",
+        effort: str = "",
+        default_timeout: float = 120.0,
+    ) -> None:
+        self.messages = _AgyMessagesNamespace(
+            agy_bin=agy_bin,
+            model=model,
+            effort=effort,
+            default_timeout=default_timeout,
+        )
+
+
+def _get_llm_client(
+    client: Any = None,
+    *,
+    max_retries: int = 1,
+    timeout: float = 90.0,
+) -> Any:
+    if client is not None:
+        return client
+    if config.get_llm_provider() == "agy":
+        return _AgyMessagesClient(
+            agy_bin=config.get_agy_bin(),
+            model=config.get_agy_model(),
+            effort=config.get_agy_effort(),
+            default_timeout=max(timeout, 120.0),
+        )
+    return anthropic.Anthropic(
+        api_key=config.get_anthropic_api_key(),
+        base_url=config.get_anthropic_base_url(),
+        max_retries=max_retries,
+        timeout=timeout,
+    )
+
+
 def analyze_product_images(
     image_paths: list[str | Path],
     client: anthropic.Anthropic | None = None,
     max_images: int = 3,
 ) -> str:
     """Analisis foto fisik produk dengan Vision untuk menghasilkan deskripsi visual presisi."""
-    if client is None:
-        client = anthropic.Anthropic(
-            api_key=config.get_anthropic_api_key(),
-            base_url=config.get_anthropic_base_url(),
-            max_retries=1,
-            timeout=90.0,
-        )
+    use_agy = client is None and config.get_llm_provider() == "agy"
+    client = _get_llm_client(client, max_retries=1, timeout=90.0)
 
     content: list[dict[str, Any]] = []
     loaded_count = 0
@@ -75,18 +204,21 @@ def analyze_product_images(
         if not path_obj.exists() or path_obj.stat().st_size == 0:
             continue
         try:
-            b64_data = base64.b64encode(path_obj.read_bytes()).decode("utf-8")
-            ext = path_obj.suffix.lower()
-            media_type = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
-            content.append({"type": "text", "text": f"Image filename: {path_obj.name}"})
-            content.append({
-                "type": "image",
-                "source": {
-                    "type": "base64",
-                    "media_type": media_type,
-                    "data": b64_data,
-                },
-            })
+            if use_agy:
+                content.append({"type": "text", "text": f"Image filename: {path_obj.name} (local path: {path_obj})"})
+            else:
+                b64_data = base64.b64encode(path_obj.read_bytes()).decode("utf-8")
+                ext = path_obj.suffix.lower()
+                media_type = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
+                content.append({"type": "text", "text": f"Image filename: {path_obj.name}"})
+                content.append({
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": media_type,
+                        "data": b64_data,
+                    },
+                })
             loaded_count += 1
         except Exception as e:
             logger.warning("Gagal memuat gambar %s untuk vision: %s", path_obj, e)
@@ -255,13 +387,7 @@ def generate_caption_options(
     count: int = 3,
 ) -> list[dict[str, Any]]:
     """Generate beberapa variasi caption TikTok untuk produk (cocok untuk upload massal)."""
-    if client is None:
-        client = anthropic.Anthropic(
-            api_key=config.get_anthropic_api_key(),
-            base_url=config.get_anthropic_base_url(),
-            max_retries=1,
-            timeout=90.0,
-        )
+    client = _get_llm_client(client, max_retries=1, timeout=90.0)
 
     product_facts = {
         "name": product.get("name"),
@@ -328,13 +454,7 @@ def generate_video_plan(
     visual_context: str | None = None,
     has_voiceover: bool = False,
 ) -> dict[str, Any]:
-    if client is None:
-        client = anthropic.Anthropic(
-            api_key=config.get_anthropic_api_key(),
-            base_url=config.get_anthropic_base_url(),
-            max_retries=1,
-            timeout=90.0,
-        )
+    client = _get_llm_client(client, max_retries=1, timeout=90.0)
 
     system_prompt = _get_system_prompt()
 
@@ -668,13 +788,7 @@ def recommend_schedule_slots(
     )
 
     try:
-        if client is None:
-            client = anthropic.Anthropic(
-                api_key=config.get_anthropic_api_key(),
-                base_url=config.get_anthropic_base_url(),
-                max_retries=1,
-                timeout=45.0,
-            )
+        client = _get_llm_client(client, max_retries=1, timeout=45.0)
         msg = client.messages.create(
             model=config.CLAUDE_MODEL,
             max_tokens=1500,
@@ -732,14 +846,10 @@ def check_ai_model_health(
     import time
 
     t0 = time.monotonic()
-    model_name = config.CLAUDE_MODEL
+    is_agy = client is None and config.get_llm_provider() == "agy"
+    model_name = (config.get_agy_model() or "agy-default") if is_agy else config.CLAUDE_MODEL
     try:
-        if client is None:
-            client = anthropic.Anthropic(
-                api_key=config.get_anthropic_api_key(),
-                base_url=config.get_anthropic_base_url(),
-                max_retries=0,
-            )
+        client = _get_llm_client(client, max_retries=0, timeout=timeout_seconds)
         resp = client.messages.create(
             model=model_name,
             max_tokens=16,

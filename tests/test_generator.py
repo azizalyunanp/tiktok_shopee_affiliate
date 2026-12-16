@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 import pytest
 from models import GenerationError
 import db
@@ -361,3 +361,29 @@ def test_hard_selling_prompt_forbids_fake_strikethrough_when_price_before_missin
     sent_prompt = client.messages.create.call_args.kwargs["messages"][0]["content"]
     assert "HARD SELLING" in sent_prompt
     assert "DILARANG memakai istilah 'harga coret'" in sent_prompt
+
+
+def test_llm_provider_agy_success_and_not_logged_in(monkeypatch, sample_valid_plan):
+    monkeypatch.setenv("LLM_PROVIDER", "agy")
+    monkeypatch.setenv("AGY_BIN", "agy")
+    monkeypatch.setenv("AGY_MODEL", "gemini-4-hydrogen")
+    monkeypatch.setenv("AGY_EFFORT", "medium")
+
+    ok_proc = MagicMock(returncode=0, stdout=json.dumps(sample_valid_plan), stderr="")
+    with patch("generator.subprocess.run", return_value=ok_proc) as mock_run:
+        prod = {"id": 1, "name": "Earphone TWS", "price": 100000, "sold": 3400, "description": "Baterai 24 jam"}
+        plan = generator.generate_video_plan(prod, ["01.jpg"], style="santai", duration=24)
+        assert plan["hook"] == sample_valid_plan["hook"]
+        cmd = mock_run.call_args.args[0]
+        assert cmd[0] == "agy"
+        assert "-p" in cmd
+        assert "--model" in cmd
+        assert "gemini-4-hydrogen" in cmd
+        assert "--effort" in cmd
+        assert "medium" in cmd
+
+    unauth_proc = MagicMock(returncode=1, stdout="", stderr="Error: Please sign in to view account usage.")
+    with patch("generator.subprocess.run", return_value=unauth_proc):
+        st = generator.check_ai_model_health()
+        assert st["ok"] is False
+        assert "agy login" in st["error"]

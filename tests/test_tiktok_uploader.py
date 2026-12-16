@@ -355,3 +355,75 @@ def test_enable_ai_disclosure_supports_role_switch_and_hidden_checkbox():
     assert tiktok_uploader._enable_ai_disclosure(FakePage(sw)) is True
     assert sw.clicked == 1
     assert sw.checked is True
+
+
+def test_create_schedule_batch_avoids_used_videos_and_syncs_caption_per_version(tmp_path, monkeypatch, test_db_path):
+    import json
+    import db
+
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+    pid = services.add_manual_product({"name": "Produk Multi VO"}, [], db_path=test_db_path)
+
+    with db.db_session(test_db_path) as conn:
+        for ver in (1, 2, 3):
+            vdir = config.VIDEOS_DIR / str(pid) / f"v{ver}"
+            vdir.mkdir(parents=True, exist_ok=True)
+            (vdir / "final.mp4").write_bytes(f"video-{ver}".encode())
+            plan = {
+                "hook": f"Hook Versi {ver}",
+                "caption": f"Caption khusus VO {ver}",
+                "cta": "Cek keranjang kuning!",
+                "hashtags": [f"#tag{ver}"],
+            }
+            conn.execute(
+                """
+                INSERT INTO video_prompts (product_id, version, style, duration, model, plan_json, created_at)
+                VALUES (?, ?, 'santai', 24, 'test', ?, '2030-01-01T00:00:00')
+                """,
+                (pid, ver, json.dumps(plan)),
+            )
+
+    # Batch 1: ambil 1 slot -> harus ambil v1 + caption v1
+    b1 = services.create_schedule_batch(pid, slot_count=1, start_time="2030-01-01 08:00", db_path=test_db_path)
+    assert b1["slots"][0]["video_path"].endswith("v1/final.mp4")
+    assert "Caption khusus VO 1" in b1["slots"][0]["caption"]
+
+    # Batch 2: ambil 2 slot lagi -> harus prioritaskan v2 & v3 (hindari duplikat v1)
+    b2 = services.create_schedule_batch(pid, slot_count=2, start_time="2030-01-01 12:00", db_path=test_db_path)
+    assert b2["slots"][0]["video_path"].endswith("v2/final.mp4")
+    assert "Caption khusus VO 2" in b2["slots"][0]["caption"]
+    assert b2["slots"][1]["video_path"].endswith("v3/final.mp4")
+    assert "Caption khusus VO 3" in b2["slots"][1]["caption"]
+
+
+def test_recover_stale_posting_and_update_scheduled_post(tmp_path, monkeypatch, test_db_path):
+    import db
+
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+    pid = services.add_manual_product({"name": "Produk Edit"}, [], db_path=test_db_path)
+    for ver in (1, 2):
+        vdir = config.VIDEOS_DIR / str(pid) / f"v{ver}"
+        vdir.mkdir(parents=True, exist_ok=True)
+        (vdir / "final.mp4").write_bytes(f"v{ver}".encode())
+
+    b = services.create_schedule_batch(pid, slot_count=1, start_time="2030-01-01 10:00", db_path=test_db_path)
+    post_id = b["slots"][0]["id"]
+
+    with db.db_session(test_db_path) as conn:
+        conn.execute("UPDATE scheduled_posts SET status = 'posting' WHERE id = ?", (post_id,))
+
+    assert services.recover_stale_posting_schedules(db_path=test_db_path) == 1
+    recovered = services.get_scheduled_post(post_id, db_path=test_db_path)
+    assert recovered["status"] == "pending"
+
+    v2_path = str(config.VIDEOS_DIR / str(pid) / "v2" / "final.mp4")
+    updated = services.update_scheduled_post(
+        post_id=post_id,
+        scheduled_time="2030-01-02 19:30",
+        caption="Caption baru hasil edit",
+        video_path=v2_path,
+        db_path=test_db_path,
+    )
+    assert updated["scheduled_time"] == "2030-01-02 19:30"
+    assert updated["caption"] == "Caption baru hasil edit"
+    assert updated["video_path"] == v2_path

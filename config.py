@@ -21,6 +21,10 @@ import logging
 from logging.handlers import RotatingFileHandler
 
 CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "gemini-2.5-pro")
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "anthropic").strip().lower()
+AGY_BIN = os.getenv("AGY_BIN", "agy").strip() or "agy"
+AGY_MODEL = os.getenv("AGY_MODEL", "").strip()
+AGY_EFFORT = os.getenv("AGY_EFFORT", "").strip()
 SCRAPE_DELAY_MIN = float(os.getenv("SCRAPE_DELAY_MIN", "3"))
 SCRAPE_DELAY_MAX = float(os.getenv("SCRAPE_DELAY_MAX", "8"))
 MAX_IMAGES = int(os.getenv("MAX_IMAGES", "20"))
@@ -28,6 +32,8 @@ WEB_PORT = int(os.getenv("WEB_PORT", "8000"))
 TIKTOK_HEADLESS = os.getenv("TIKTOK_HEADLESS", "0").strip().lower() in ("1", "true", "yes", "on")
 TIKTOK_AI_LABEL = os.getenv("TIKTOK_AI_LABEL", "1").strip().lower() in ("1", "true", "yes", "on")
 TIKTOK_CHROME_CDP_URL = os.getenv("TIKTOK_CHROME_CDP_URL", "").strip()
+TIKTOK_UPLOAD_DELAY_MIN = float(os.getenv("TIKTOK_UPLOAD_DELAY_MIN", "15"))
+TIKTOK_UPLOAD_DELAY_MAX = float(os.getenv("TIKTOK_UPLOAD_DELAY_MAX", "45"))
 FLOW_BURN_TEXT = os.getenv("FLOW_BURN_TEXT", "1").strip().lower() in ("1", "true", "yes", "on")
 ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL").strip()
 ELEVENLABS_MODEL_ID = os.getenv("ELEVENLABS_MODEL_ID", "eleven_multilingual_v2").strip()
@@ -92,3 +98,21 @@ def get_gemini_api_key() -> str:
 def get_tts_provider() -> str:
     val = os.getenv("TTS_PROVIDER", TTS_PROVIDER).strip().lower()
     return val if val in ("elevenlabs", "gemini") else "elevenlabs"
+
+
+def get_llm_provider() -> str:
+    """Ambil penyedia LLM aktif: 'anthropic' (API/proxy seperti 9router) atau 'agy' (Antigravity CLI)."""
+    val = os.getenv("LLM_PROVIDER", LLM_PROVIDER).strip().lower()
+    return val if val in ("anthropic", "agy") else "anthropic"
+
+
+def get_agy_bin() -> str:
+    return os.getenv("AGY_BIN", AGY_BIN).strip() or "agy"
+
+
+def get_agy_model() -> str:
+    return os.getenv("AGY_MODEL", AGY_MODEL).strip()
+
+
+def get_agy_effort() -> str:
+    return os.getenv("AGY_EFFORT", AGY_EFFORT).strip()

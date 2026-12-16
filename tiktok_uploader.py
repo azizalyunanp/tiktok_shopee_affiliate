@@ -819,8 +819,11 @@ def upload_to_tiktok_studio(
             _dismiss_onboarding(page)
 
             _set_caption(page, caption)
+            ai_label_ok = False
             if ai_label:
-                _enable_ai_disclosure(page)
+                ai_label_ok = _enable_ai_disclosure(page)
+                if not ai_label_ok:
+                    logger.warning("Label konten AI diminta aktif, namun toggle tidak ditemukan/gagal diaktifkan di UI TikTok Studio.")
 
             link_ok = False
             wanted_link = bool((tiktok_product_id or "").strip() or (product_name or "").strip())
@@ -903,6 +906,12 @@ def upload_to_tiktok_studio(
 
             if wanted_link and not link_ok:
                 res_msg += " (peringatan: produk tidak ditemukan/gagal ditautkan di Etalase — disimpan sebagai DRAFT agar tidak tayang tanpa keranjang kuning)"
+            if ai_label:
+                res_msg += (
+                    " (Label konten AI: aktif)"
+                    if ai_label_ok
+                    else " (Label konten AI: tidak ditemukan di UI)"
+                )
 
             return {
                 "status": res_status,
@@ -911,6 +920,7 @@ def upload_to_tiktok_studio(
                 "post_mode": effective_mode,
                 "scheduled_time": str(scheduled_time) if scheduled_time else None,
                 "product_linked": link_ok,
+                "ai_label_ok": ai_label_ok,
             }
 
         except Exception as e:

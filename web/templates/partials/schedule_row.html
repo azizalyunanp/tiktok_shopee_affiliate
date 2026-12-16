@@ -50,6 +50,39 @@
       <span style="font-size:0.75rem; color:var(--text-muted);">Memproses…</span>
       {% if job_id %}<span hx-get="/schedules/{{ post.id }}/row?job_id={{ job_id }}" hx-trigger="load delay:5s" hx-target="closest tr" hx-swap="outerHTML"></span>{% endif %}
     {% endif %}
+    {% if st in ('pending', 'failed') %}
+      <details style="display:inline-block; margin-left:4px; vertical-align:middle; text-align:left;">
+        <summary class="btn btn-secondary btn-sm" style="list-style:none; cursor:pointer; display:inline-block;">✏️ Edit</summary>
+        <form hx-post="/schedules/{{ post.id }}/update"
+              hx-target="closest tr"
+              hx-swap="outerHTML"
+              style="display:flex; flex-direction:column; gap:6px; margin-top:6px; padding:8px; border:1px solid var(--border); border-radius:6px; background:var(--surface); min-width:260px;">
+          <label style="font-size:0.7rem; font-weight:600;">Waktu Tayang</label>
+          <input type="datetime-local"
+                 name="scheduled_time"
+                 value="{{ post.scheduled_time.replace(' ', 'T')[:16] }}"
+                 class="form-control"
+                 style="font-size:0.72rem; padding:3px 5px;"
+                 required>
+          {% if post.available_videos %}
+            <label style="font-size:0.7rem; font-weight:600;">Video</label>
+            <select name="video_path" class="form-control" style="font-size:0.72rem; padding:3px 5px;">
+              {% for v in post.available_videos %}
+                <option value="{{ v.path }}" {% if v.path == post.video_path %}selected{% endif %}>{{ v.label }}</option>
+              {% endfor %}
+              {% if post.video_path not in post.available_videos|map(attribute='path')|list %}
+                <option value="{{ post.video_path }}" selected>{{ post.video_path.split('/')[-1] }}</option>
+              {% endif %}
+            </select>
+          {% else %}
+            <input type="hidden" name="video_path" value="{{ post.video_path }}">
+          {% endif %}
+          <label style="font-size:0.7rem; font-weight:600;">Caption</label>
+          <textarea name="caption" rows="3" class="form-control" style="font-size:0.72rem; padding:4px 5px;" required>{{ post.caption }}</textarea>
+          <button type="submit" class="btn btn-sm" style="font-size:0.72rem;">Simpan Perubahan</button>
+        </form>
+      </details>
+    {% endif %}
     {% if st != 'posting' %}
       <details style="display:inline-block; margin-left:4px; vertical-align:middle;">
         <summary class="btn btn-secondary btn-sm" style="list-style:none; cursor:pointer; display:inline-block;">🕒 Reschedule</summary>

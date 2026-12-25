@@ -1147,14 +1147,22 @@ def test_schedules_redesign_auto_recommend_and_conflict_check(client, tmp_path, 
         vdir.mkdir(parents=True, exist_ok=True)
         (vdir / "final.mp4").write_bytes(b"video")
 
-    # 1. GET /schedules: auto-centang video siap, produk tanpa video masuk kotak Buat video otomatis
+    # 1. GET /schedules: default tidak auto-centang, ada toggle Pilih semua, dan produk tanpa video pakai checkbox manual
     page = client.get("/schedules")
     assert page.status_code == 200
     assert "1. Pilih video" in page.text
     assert "2. Cek jam" in page.text
+    assert 'id="ready-videos-master"' in page.text
     assert "1 produk belum punya video" in page.text
     assert "Buat video otomatis" in page.text
-    assert "3. Jadwalkan (2 video)" in page.text
+    assert "Pilih video terlebih dahulu" in page.text
+    assert 'class="no-video-cb"' in page.text
+    assert f'<input type="hidden" name="product_ids" value="{p_empty}">' not in page.text
+
+    # Tanpa memilih produk tanpa video, auto-pipeline harus menolak
+    empty_auto = client.post("/schedules/auto-pipeline", data={})
+    assert empty_auto.status_code == 200
+    assert "Pilih minimal 1 produk" in empty_auto.text
 
     # 2. Aturan rekomendasi: selang-seling, buang jam lewat, jeda 60 menit
     now_fixed = datetime(2030, 5, 1, 13, 0)

@@ -1560,7 +1560,7 @@ def list_ready_videos_for_scheduler(db_path: Path | str | None = None) -> dict[s
                     "tiktok_product_id": p.get("tiktok_product_id"),
                     "tiktok_link_title": p.get("tiktok_link_title"),
                     "already_used": already_used,
-                    "auto_checked": not already_used,
+                    "auto_checked": False,
                 }
             )
 

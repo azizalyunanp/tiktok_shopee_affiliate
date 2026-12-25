@@ -51,9 +51,24 @@
   <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:16px; margin-bottom:20px;">
     <!-- KIRI: 1. Pilih Video -->
     <section class="card" style="padding:20px; border-radius:var(--radius-lg);">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
         <h2 class="section-title" style="margin:0;">1. Pilih video</h2>
-        <span style="font-size:12px; color:var(--text-muted);">{{ ready_videos | length }} siap</span>
+        <div style="display:flex; align-items:center; gap:10px;">
+          {% if ready_videos %}
+            <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--text-muted); cursor:pointer;">
+              <input type="checkbox"
+                     id="ready-videos-master"
+                     onclick="document.querySelectorAll('.ready-video-cb').forEach(c => c.checked = this.checked);"
+                     hx-post="/schedules/recommend-slots"
+                     hx-trigger="change"
+                     hx-include="#scheduler-form"
+                     hx-target="#slots-panel"
+                     hx-swap="outerHTML">
+              Pilih semua
+            </label>
+          {% endif %}
+          <span style="font-size:12px; color:var(--text-muted);">{{ ready_videos | length }} siap</span>
+        </div>
       </div>
 
       {% if ready_videos %}
@@ -61,9 +76,11 @@
           {% for v in ready_videos %}
             <label style="display:flex; align-items:center; gap:10px; padding:10px 12px; border:1px solid var(--border); border-radius:var(--radius-sm); cursor:pointer; background:var(--bg);">
               <input type="checkbox"
+                     class="ready-video-cb"
                      name="video_keys"
                      value="{{ v.key }}"
                      {% if v.auto_checked %}checked{% endif %}
+                     onchange="var all=document.querySelectorAll('.ready-video-cb'), chk=document.querySelectorAll('.ready-video-cb:checked'), m=document.getElementById('ready-videos-master'); if(m){m.checked=(all.length>0 && chk.length===all.length);}"
                      hx-post="/schedules/recommend-slots"
                      hx-trigger="change"
                      hx-include="#scheduler-form"
@@ -88,15 +105,29 @@
 
       {% if products_without_video %}
         <div style="padding:14px; border-radius:var(--radius-sm); background:var(--warning-bg); border:1px solid var(--warning-border);">
-          <div style="font-weight:600; font-size:13px; color:var(--warning); margin-bottom:4px;">
-            {{ products_without_video | length }} produk belum punya video
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+            <div style="font-weight:600; font-size:13px; color:var(--warning);">
+              {{ products_without_video | length }} produk belum punya video
+            </div>
+            <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; color:var(--text-muted); cursor:pointer;">
+              <input type="checkbox"
+                     id="no-video-master"
+                     onclick="document.querySelectorAll('.no-video-cb').forEach(c => c.checked = this.checked);">
+              Pilih semua
+            </label>
           </div>
-          <div style="font-size:12px; color:var(--text-muted); margin-bottom:10px;">
-            {% for pw in products_without_video[:4] %}{{ pw.product_name }}{% if not loop.last %}, {% endif %}{% endfor %}{% if products_without_video | length > 4 %} dan {{ products_without_video | length - 4 }} lainnya{% endif %}
+          <div style="display:flex; flex-direction:column; gap:6px; max-height:180px; overflow-y:auto; margin-bottom:10px;">
+            {% for pw in products_without_video %}
+              <label style="display:flex; align-items:center; gap:8px; padding:7px 10px; border:1px solid var(--warning-border); border-radius:var(--radius-sm); cursor:pointer; background:var(--bg); font-size:12px;">
+                <input type="checkbox"
+                       class="no-video-cb"
+                       name="product_ids"
+                       value="{{ pw.product_id }}"
+                       onchange="var all=document.querySelectorAll('.no-video-cb'), chk=document.querySelectorAll('.no-video-cb:checked'), m=document.getElementById('no-video-master'); if(m){m.checked=(all.length>0 && chk.length===all.length);}">
+                <span style="flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{{ pw.product_name }}</span>
+              </label>
+            {% endfor %}
           </div>
-          {% for pw in products_without_video %}
-            <input type="hidden" name="product_ids" value="{{ pw.product_id }}">
-          {% endfor %}
           <button type="button"
                   class="btn btn-warning btn-sm"
                   style="min-height:44px;"
@@ -104,7 +135,7 @@
                   hx-include="#scheduler-form"
                   hx-target="#auto-pipeline-status"
                   hx-swap="innerHTML">
-            ⚡ Buat video otomatis
+            ⚡ Buat video otomatis (yang dipilih)
           </button>
           <div id="auto-pipeline-status" style="margin-top:8px; font-size:12px;"></div>
         </div>

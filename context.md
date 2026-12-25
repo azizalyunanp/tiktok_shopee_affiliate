@@ -14,12 +14,13 @@
 
 ## DB Schema
 - PostgreSQL, koneksi via `DATABASE_URL` (env)
-- Tables: `products` (incl. `tiktok_product_id`, `tiktok_link_title`), `images`, `video_prompts`, `checklist`, `jobs`, `kalodata_cache`, `scheduled_posts`
+- Tables: `products` (incl. `tiktok_product_id`, `tiktok_link_title`), `images`, `video_prompts`, `checklist`, `jobs`, `kalodata_cache`, `scheduled_posts` (incl. `tiktok_video_id`, `ai_label_applied`, `retry_count`, `posted_at`), `post_metrics` (`post_id`, `views`, `fetched_at`)
 - `db.py` wraps psycopg: `?` -> `%s`, `lastrowid` via `RETURNING id`
 - Tests use `<db>_testing` (`tests/conftest.py`), tables truncated per test
 
 ## Key Routes (Local only: 127.0.0.1:8000)
-- GET `/`: Product list
+- GET `/`: Dashboard (metrik hari ini, perlu tindakan, grafik views 7 hari, postingan hari ini)
+- GET `/products`: Product list
 - GET/POST `/products/new`: Scrape URLs or manual entry
 - GET `/products/{id}`: Product detail, checklist, generate prompt, TikTok info, schedule batch
 - GET `/products/{id}/prompts/{version}`: Prompt cards with copy buttons
@@ -35,4 +36,4 @@
 ## Domain Models
 - `ProductData`: scraped/manual product fields (+ `tiktok_product_id`, `tiktok_link_title`)
 - `VideoPlan`: validated dict (scenes, durations, hook, voiceover, flow_prompt, claims_used, disclosure)
-- `scheduled_posts`: batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status (pending/posting/scheduled/posted/draft/failed/cancelled)
+- `scheduled_posts`: batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status (`scheduled`/`uploading`/`uploaded_scheduled`/`posted`/`draft`/`failed`/`cancelled`), `tiktok_video_id`, `ai_label_applied`, `retry_count`, `posted_at`

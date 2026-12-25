@@ -727,3 +727,58 @@ def test_stage_hero_image_and_omni_flash_single_clip_pipeline(tmp_path, monkeypa
     assert "staged_hero.png" in vid_cmds[0][vid_cmds[0].index("--image") + 1]
     assert "generate 15s video" in vid_cmds[0][vid_cmds[0].index("--prompt") + 1]
     assert "three seamless phases" in vid_cmds[0][vid_cmds[0].index("--prompt") + 1]
+
+
+def test_stage_hero_image_outputs_1_and_product_level_cache(tmp_path, monkeypatch):
+    import types
+    import config
+
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+    hero = tmp_path / "hero.jpg"
+    hero.write_bytes(b"\xff\xd8\xff\xe0jpg")
+    dl_dir = tmp_path / "downloads"
+    dl_dir.mkdir()
+
+    run_cmds = []
+
+    def fake_run(cmd, **kw):
+        run_cmds.append(cmd)
+        (dl_dir / "99 - staged.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(flow_runner.subprocess, "run", fake_run)
+
+    p1 = flow_runner.stage_hero_image(
+        hero, product_id=10, version=1, scene1_prompt={}, folder_name="f", downloads_dir=dl_dir
+    )
+    p2 = flow_runner.stage_hero_image(
+        hero, product_id=10, version=2, scene1_prompt={}, folder_name="f", downloads_dir=dl_dir
+    )
+
+    assert len(run_cmds) == 1
+    assert "--outputs" in run_cmds[0]
+    assert run_cmds[0][run_cmds[0].index("--outputs") + 1] == "1"
+    assert p1 == p2
+    assert p1 == config.VIDEOS_DIR / "10" / "staged_hero.png"
+
+
+def test_build_single_clip_prompt_uses_plan_beats_and_hands_only():
+    plan_v1 = {
+        "scenes": [
+            {"flow_prompt": {"subject": "Glass jar set", "environment": "Warm marble table", "action": "Slow reveal of jars", "camera": "Gentle push-in"}},
+            {"flow_prompt": {"action": "Hand gestures toward gold floral jar", "camera": "Smooth pan right"}},
+        ]
+    }
+    plan_v2 = {
+        "scenes": [
+            {"flow_prompt": {"subject": "Glass jar set", "environment": "Warm marble table", "action": "Close-up lid crystal knob", "camera": "Macro orbit"}},
+        ]
+    }
+    p1 = flow_runner.build_single_clip_prompt(plan_v1, duration_sec=15)
+    p2 = flow_runner.build_single_clip_prompt(plan_v2, duration_sec=15)
+
+    assert "hands-only presenter gesture" in p1
+    assert "zero faces or heads visible" in p1
+    assert "Hand gestures toward gold floral jar" in p1
+    assert "Close-up lid crystal knob" in p2
+    assert p1 != p2

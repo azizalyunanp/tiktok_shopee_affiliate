@@ -21,10 +21,33 @@ from contextlib import asynccontextmanager
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    import threading
+    import time
+
     config.setup_logging()
     db.init_db()
     db.reset_interrupted_jobs()
-    yield
+
+    stop_event = threading.Event()
+
+    def _periodic_verifier() -> None:
+        while not stop_event.wait(600):
+            try:
+                services.verify_and_sync_all()
+            except Exception:
+                pass
+
+    worker: threading.Thread | None = None
+    if not os.getenv("PYTEST_CURRENT_TEST"):
+        worker = threading.Thread(target=_periodic_verifier, daemon=True, name="tiktok-verifier")
+        worker.start()
+
+    try:
+        yield
+    finally:
+        stop_event.set()
+        if worker and worker.is_alive():
+            worker.join(timeout=1.0)
 
 app = FastAPI(title="Bot Affiliate Video Prompt", lifespan=lifespan)
 
@@ -56,6 +79,16 @@ def v1_models() -> dict[str, Any]:
 
 
 @app.get("/", response_class=HTMLResponse)
+def dashboard(request: Request) -> HTMLResponse:
+    summary = services.get_dashboard_summary()
+    return templates.TemplateResponse(
+        request=request,
+        name="dashboard.html",
+        context={"summary": summary},
+    )
+
+
+@app.get("/products", response_class=HTMLResponse)
 def index(request: Request, status: str | None = None, q: str | None = None) -> HTMLResponse:
     products = services.list_products(status=status, q=q)
     return templates.TemplateResponse(
@@ -324,7 +357,7 @@ def product_detail(request: Request, product_id: int) -> HTMLResponse:
 def delete_product_endpoint(product_id: int) -> RedirectResponse:
     if not services.delete_product(product_id):
         raise HTTPException(status_code=404, detail="Produk tidak ditemukan")
-    return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse(url="/products", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @app.post("/products/{product_id}/images/set-primary")
@@ -755,10 +788,16 @@ def schedules_list(
 
     posts = services.list_scheduled_posts(status=status)
     mass_products = services.list_products_for_mass_schedule()
+    scheduler_data = services.list_ready_videos_for_scheduler()
+    ready_videos = scheduler_data["ready_videos"]
+    products_without_video = scheduler_data["products_without_video"]
+    auto_selected = [v for v in ready_videos if v.get("auto_checked")]
+    recommended_slots = services.build_schedule_recommendations(auto_selected, spread_days=1, min_gap_minutes=60)
+    has_conflict = any(s.get("conflict") for s in recommended_slots)
     login_status = tiktok_uploader.check_tiktok_login_status()
-    pending_count = sum(1 for p in posts if p.get("status") == "pending")
+    pending_count = sum(1 for p in posts if p.get("status") == "scheduled")
     failed_count = sum(1 for p in posts if p.get("status") == "failed")
-    stale_posting_count = sum(1 for p in posts if p.get("status") == "posting")
+    stale_posting_count = sum(1 for p in posts if p.get("status") == "uploading")
     default_re_dt = (datetime.now() + timedelta(hours=1)).replace(second=0, microsecond=0)
     if default_re_dt.minute % 5 != 0:
         default_re_dt += timedelta(minutes=5 - (default_re_dt.minute % 5))
@@ -768,6 +807,12 @@ def schedules_list(
         context={
             "posts": posts,
             "mass_products": mass_products,
+            "ready_videos": ready_videos,
+            "products_without_video": products_without_video,
+            "recommended_slots": recommended_slots,
+            "spread_days": 1,
+            "min_gap_minutes": 60,
+            "has_conflict": has_conflict,
             "default_start_date": datetime.now().strftime("%Y-%m-%d"),
             "default_reschedule_start": default_re_dt.strftime("%Y-%m-%dT%H:%M"),
             "current_status": status,
@@ -785,6 +830,101 @@ def schedules_list(
             "ai_recommendations": {},
         },
     )
+
+
+@app.post("/schedules/recommend-slots", response_class=HTMLResponse)
+async def schedules_recommend_slots(request: Request) -> HTMLResponse:
+    form = await request.form()
+    selected_keys = {str(k).strip() for k in form.getlist("video_keys") if str(k).strip()}
+    spread_days = int(form.get("spread_days") or 1)
+    min_gap_minutes = int(form.get("min_gap_minutes") or 60)
+    mode = str(form.get("recalc_mode") or "auto").strip()
+
+    scheduler_data = services.list_ready_videos_for_scheduler()
+    by_key = {v["key"]: v for v in scheduler_data["ready_videos"]}
+
+    if mode == "validate":
+        slot_keys = [str(k).strip() for k in form.getlist("slot_key")]
+        slot_dates = [str(d).strip() for d in form.getlist("slot_date")]
+        slot_times = [str(t).strip() for t in form.getlist("slot_time")]
+        raw_slots: list[dict[str, Any]] = []
+        for idx, k in enumerate(slot_keys):
+            if k not in by_key or (selected_keys and k not in selected_keys):
+                continue
+            v = by_key[k]
+            raw_slots.append(
+                {
+                    "key": k,
+                    "product_id": v["product_id"],
+                    "product_name": v["product_name"],
+                    "version": v["version"],
+                    "video_path": v["video_path"],
+                    "date": slot_dates[idx] if idx < len(slot_dates) else "",
+                    "time": slot_times[idx] if idx < len(slot_times) else "",
+                    "reason": "Jam disesuaikan manual",
+                }
+            )
+        recommended_slots, has_conflict = services.check_slot_conflicts(
+            raw_slots, min_gap_minutes=min_gap_minutes
+        )
+    else:
+        selected_videos = [by_key[k] for k in form.getlist("video_keys") if k in by_key]
+        recommended_slots = services.build_schedule_recommendations(
+            selected_videos,
+            spread_days=spread_days,
+            min_gap_minutes=min_gap_minutes,
+        )
+        has_conflict = any(s.get("conflict") for s in recommended_slots)
+
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/schedule_slots_panel.html",
+        context={
+            "recommended_slots": recommended_slots,
+            "spread_days": spread_days,
+            "min_gap_minutes": min_gap_minutes,
+            "has_conflict": has_conflict,
+            "ai_label_enabled": config.TIKTOK_AI_LABEL,
+        },
+    )
+
+
+@app.post("/schedules/create-from-slots")
+async def schedules_create_from_slots(request: Request):
+    from urllib.parse import quote
+
+    form = await request.form()
+    slot_keys = [str(k).strip() for k in form.getlist("slot_key")]
+    slot_dates = [str(d).strip() for d in form.getlist("slot_date")]
+    slot_times = [str(t).strip() for t in form.getlist("slot_time")]
+    post_mode = str(form.get("post_mode") or "schedule").strip()
+    min_gap_minutes = int(form.get("min_gap_minutes") or 60)
+
+    scheduler_data = services.list_ready_videos_for_scheduler()
+    by_key = {v["key"]: v for v in scheduler_data["ready_videos"]}
+
+    slots: list[dict[str, Any]] = []
+    for idx, k in enumerate(slot_keys):
+        if k not in by_key:
+            continue
+        v = by_key[k]
+        slots.append(
+            {
+                "product_id": v["product_id"],
+                "version": v["version"],
+                "video_path": v["video_path"],
+                "date": slot_dates[idx] if idx < len(slot_dates) else "",
+                "time": slot_times[idx] if idx < len(slot_times) else "",
+            }
+        )
+
+    try:
+        res = services.create_schedule_from_slots(
+            slots=slots, post_mode=post_mode, min_gap_minutes=min_gap_minutes
+        )
+        return RedirectResponse(url=f"/schedules?created={res['total_slots']}", status_code=303)
+    except Exception as e:
+        return RedirectResponse(url=f"/schedules?error={quote(str(e))}", status_code=303)
 
 
 @app.post("/schedules/ai-recommend", response_class=HTMLResponse)
@@ -901,6 +1041,95 @@ async def schedules_rolling_create(request: Request):
         return RedirectResponse(url=f"/schedules?error={quote(str(e))}", status_code=303)
 
 
+@app.post("/schedules/auto-pipeline", response_class=HTMLResponse)
+async def schedules_auto_pipeline(request: Request) -> HTMLResponse:
+    form = await request.form()
+    raw_ids = form.getlist("product_ids")
+    product_ids = [int(x) for x in raw_ids if str(x).isdigit()]
+    if not product_ids:
+        return HTMLResponse(
+            '<span class="badge" style="background:#fee2e2; color:#b91c1c;">⚠ Pilih minimal 1 produk untuk Auto-Pipeline.</span>'
+        )
+
+    slots_per_product = int(form.get("slots_per_product") or 2)
+    auto_match_videos = str(form.get("auto_match_videos") or "").strip().lower() in ("1", "true", "on", "yes")
+    style = str(form.get("pipeline_style") or "storytelling").strip() or "storytelling"
+    duration = int(form.get("pipeline_duration") or 24)
+    has_voiceover = str(form.get("pipeline_voiceover") or "").strip().lower() in ("1", "true", "on", "yes")
+    flow_model = str(form.get("pipeline_flow_model") or "omni-flash").strip() or "omni-flash"
+    schedule_mode = str(form.get("pipeline_schedule_mode") or "rolling").strip()
+    post_mode = str(form.get("post_mode") or "schedule").strip()
+    rolling_start = str(form.get("rolling_start") or "").strip() or None
+    try:
+        rolling_interval_hours = float(form.get("rolling_interval_hours") or 4.0)
+    except ValueError:
+        rolling_interval_hours = 4.0
+
+    job_id = jobs.submit(
+        kind="auto-schedule-pipeline",
+        fn=services.auto_prepare_and_schedule,
+        payload={
+            "product_ids": product_ids,
+            "slots_per_product": slots_per_product,
+            "style": style,
+            "duration": duration,
+            "has_voiceover": has_voiceover,
+            "flow_model": flow_model,
+            "schedule_mode": schedule_mode,
+            "start_time": rolling_start,
+            "interval_hours": rolling_interval_hours,
+            "post_mode": post_mode,
+            "auto_match_videos": auto_match_videos,
+        },
+    )
+    return HTMLResponse(
+        f'<span class="badge" style="background:#dbeafe; color:#1e40af;" '
+        f'hx-get="/schedules/pipeline-status/{job_id}" hx-trigger="load delay:4s" hx-swap="outerHTML">'
+        f'⏳ Menjalankan Auto-Pipeline ({len(product_ids)} produk, Job #{job_id})...</span>'
+    )
+
+
+@app.get("/schedules/pipeline-status/{job_id}", response_class=HTMLResponse)
+def pipeline_schedule_status(job_id: int) -> HTMLResponse:
+    import html as _html
+
+    job_record = jobs.get(job_id)
+    if not job_record or job_record.get("status") in ("queued", "running"):
+        return HTMLResponse(
+            f'<span class="badge" style="background:#dbeafe; color:#1e40af;" '
+            f'hx-get="/schedules/pipeline-status/{job_id}" hx-trigger="load delay:4s" hx-swap="outerHTML">'
+            f'⏳ Memproses Auto Prompt → Flow → Schedule (Job #{job_id})...</span>'
+        )
+    if job_record.get("status") == "failed":
+        err = _html.escape(str(job_record.get("error") or "Gagal memproses pipeline"))
+        return HTMLResponse(
+            f'<span class="badge" style="background:#fee2e2; color:#b91c1c;">⚠ Pipeline gagal: {err}</span>'
+        )
+
+    res = job_record.get("result") or {}
+    if isinstance(res, str):
+        try:
+            res = json.loads(res)
+        except Exception:
+            res = {}
+    failed_list = res.get("failed_products") or []
+    summary = (
+        f"✓ Selesai: {res.get('succeeded_products', 0)}/{res.get('total_products', 0)} produk, "
+        f"{res.get('generated_prompts', 0)} prompt baru, {res.get('rendered_videos', 0)} video baru, "
+        f"{res.get('total_slots', 0)} slot jadwal."
+    )
+    if failed_list:
+        failed_ids = ", ".join(f"#{f.get('product_id')}" for f in failed_list)
+        return HTMLResponse(
+            f'<span class="badge" style="background:#fef3c7; color:#92400e;">'
+            f'{_html.escape(summary)} Gagal: {_html.escape(failed_ids)} — <a href="/schedules">Muat ulang</a></span>'
+        )
+    return HTMLResponse(
+        f'<span class="badge" style="background:#dcfce7; color:#15803d;">{_html.escape(summary)} Memuat ulang...</span>',
+        headers={"HX-Refresh": "true"},
+    )
+
+
 @app.post("/schedules/execute-pending", response_class=HTMLResponse)
 def execute_pending_schedules_endpoint() -> HTMLResponse:
     job_id = jobs.submit(
@@ -962,6 +1191,49 @@ def execute_scheduled_post_endpoint(request: Request, post_id: int) -> HTMLRespo
     )
 
 
+@app.post("/schedules/verify", response_class=HTMLResponse)
+def verify_schedules_endpoint() -> HTMLResponse:
+    job_id = jobs.submit(
+        kind="tiktok-verify",
+        fn=services.verify_and_sync_all,
+        payload={},
+    )
+    return HTMLResponse(
+        f'<span class="badge" style="background:#dbeafe; color:#1e40af;" '
+        f'hx-get="/schedules/verify-status/{job_id}" hx-trigger="load delay:3s" hx-swap="outerHTML">'
+        f'⏳ Memverifikasi status tayang di TikTok Studio (Job #{job_id})...</span>'
+    )
+
+
+@app.get("/schedules/verify-status/{job_id}", response_class=HTMLResponse)
+def verify_schedule_status(job_id: int) -> HTMLResponse:
+    import html as _html
+
+    job_record = jobs.get(job_id)
+    if not job_record or job_record.get("status") in ("queued", "running"):
+        return HTMLResponse(
+            f'<span class="badge" style="background:#dbeafe; color:#1e40af;" '
+            f'hx-get="/schedules/verify-status/{job_id}" hx-trigger="load delay:3s" hx-swap="outerHTML">'
+            f'⏳ Memverifikasi status tayang (Job #{job_id})...</span>'
+        )
+    if job_record.get("status") == "failed":
+        err = _html.escape(str(job_record.get("error") or "Gagal verifikasi"))
+        return HTMLResponse(
+            f'<span class="badge" style="background:#fee2e2; color:#b91c1c;">⚠ Verifikasi gagal: {err}</span>'
+        )
+    res = job_record.get("result") or {}
+    if isinstance(res, str):
+        try:
+            res = json.loads(res)
+        except Exception:
+            res = {}
+    return HTMLResponse(
+        f'<span class="badge" style="background:#dcfce7; color:#15803d;">'
+        f'✓ Dicek: {res.get("checked", 0)}, Tayang: {res.get("verified_posted", 0)}, Views: {res.get("views_synced", 0)}. Memuat ulang...</span>',
+        headers={"HX-Refresh": "true"},
+    )
+
+
 @app.post("/schedules/{post_id}/cancel", response_class=HTMLResponse)
 def cancel_scheduled_post(request: Request, post_id: int) -> HTMLResponse:
     post = services.get_scheduled_post(post_id)
@@ -969,7 +1241,7 @@ def cancel_scheduled_post(request: Request, post_id: int) -> HTMLResponse:
         raise HTTPException(status_code=404, detail="Jadwal tidak ditemukan")
     with db.db_session() as conn:
         conn.execute(
-            "UPDATE scheduled_posts SET status = 'cancelled', result_message = 'Dibatalkan pengguna' WHERE id = ? AND status = 'pending'",
+            "UPDATE scheduled_posts SET status = 'cancelled', result_message = 'Dibatalkan pengguna' WHERE id = ? AND status = 'scheduled'",
             (post_id,),
         )
     return templates.TemplateResponse(
@@ -1073,7 +1345,7 @@ def scheduled_post_row(request: Request, post_id: int, job_id: int | None = None
         name="partials/schedule_row.html",
         context={"post": post, "job_id": job_id, "job_status": job_status},
     )
-    if post.get("status") not in ("pending", "posting") and (
+    if post.get("status") not in ("scheduled", "uploading") and (
         job_id or job_status in ("done", "failed", "stopped")
     ):
         resp.headers["HX-Refresh"] = "true"

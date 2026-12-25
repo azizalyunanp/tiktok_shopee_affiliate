@@ -1,0 +1,67 @@
+<div id="slots-panel">
+  {% if recommended_slots %}
+    <div style="display:flex; flex-direction:column; gap:10px; margin-bottom:16px;">
+      {% for slot in recommended_slots %}
+        <div style="padding:12px; border-radius:var(--radius-sm); background:var(--bg); border:1px solid {% if slot.conflict %}var(--danger){% else %}var(--border){% endif %};">
+          <input type="hidden" name="slot_key" value="{{ slot.key }}">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+            <div style="min-width:0; flex:1;">
+              <div style="font-weight:600; font-size:14px; color:{% if slot.conflict %}var(--danger){% else %}var(--text){% endif %};">
+                {{ slot.product_name }} <span style="color:var(--text-muted); font-weight:400;">· v{{ slot.version }}</span>
+              </div>
+              <div style="font-size:12px; margin-top:2px; color:{% if slot.conflict %}var(--danger){% else %}var(--text-muted){% endif %};">
+                {% if slot.conflict %}
+                  ✕ {{ slot.conflict_reason }}
+                {% else %}
+                  {{ slot.reason }}
+                {% endif %}
+              </div>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <input type="date"
+                     name="slot_date"
+                     value="{{ slot.date }}"
+                     class="form-control"
+                     style="min-height:44px; width:auto; border-color:{% if slot.conflict %}var(--danger){% else %}var(--border-input){% endif %};"
+                     hx-post="/schedules/recommend-slots"
+                     hx-trigger="change"
+                     hx-include="#scheduler-form"
+                     hx-vals='{"recalc_mode": "validate"}'
+                     hx-target="#slots-panel"
+                     hx-swap="outerHTML">
+              <input type="time"
+                     name="slot_time"
+                     value="{{ slot.time }}"
+                     class="form-control"
+                     style="min-height:44px; width:auto; border-color:{% if slot.conflict %}var(--danger){% else %}var(--border-input){% endif %};"
+                     hx-post="/schedules/recommend-slots"
+                     hx-trigger="change"
+                     hx-include="#scheduler-form"
+                     hx-vals='{"recalc_mode": "validate"}'
+                     hx-target="#slots-panel"
+                     hx-swap="outerHTML">
+            </div>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div style="padding:24px 16px; text-align:center; border:1px dashed var(--border); border-radius:var(--radius-sm); color:var(--text-muted); margin-bottom:16px;">
+      Belum ada video dipilih. Centang video di sebelah kiri untuk melihat rekomendasi jam tayang.
+    </div>
+  {% endif %}
+
+  <button type="submit"
+          formaction="/schedules/create-from-slots"
+          class="btn-primary-lg"
+          style="width:100%;"
+          {% if has_conflict or not recommended_slots %}disabled{% endif %}>
+    {% if has_conflict %}
+      Perbaiki jam bentrok terlebih dahulu
+    {% elif not recommended_slots %}
+      Pilih video terlebih dahulu
+    {% else %}
+      3. Jadwalkan ({{ recommended_slots | length }} video)
+    {% endif %}
+  </button>
+</div>

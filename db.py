@@ -94,15 +94,33 @@ CREATE TABLE IF NOT EXISTS scheduled_posts (
   post_mode     TEXT NOT NULL DEFAULT 'schedule',
   status        TEXT NOT NULL DEFAULT 'pending',
   result_message TEXT,
+  tiktok_video_id TEXT,
+  ai_label_applied BOOLEAN,
+  retry_count   INTEGER NOT NULL DEFAULT 0,
+  posted_at     TEXT,
   created_at    TEXT NOT NULL,
   executed_at   TEXT
 );
 
+ALTER TABLE scheduled_posts ADD COLUMN IF NOT EXISTS tiktok_video_id TEXT;
+ALTER TABLE scheduled_posts ADD COLUMN IF NOT EXISTS ai_label_applied BOOLEAN;
+ALTER TABLE scheduled_posts ADD COLUMN IF NOT EXISTS retry_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE scheduled_posts ADD COLUMN IF NOT EXISTS posted_at TEXT;
+
+CREATE TABLE IF NOT EXISTS post_metrics (
+  id          SERIAL PRIMARY KEY,
+  post_id     INTEGER NOT NULL REFERENCES scheduled_posts(id) ON DELETE CASCADE,
+  views       INTEGER NOT NULL DEFAULT 0,
+  fetched_at  TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_scheduled_posts_status ON scheduled_posts (status, scheduled_time);
 CREATE INDEX IF NOT EXISTS idx_video_prompts_product ON video_prompts (product_id, version DESC);
+CREATE INDEX IF NOT EXISTS idx_post_metrics_post ON post_metrics (post_id, fetched_at DESC);
 """
 
 ALL_TABLES = (
+    "post_metrics",
     "scheduled_posts",
     "jobs",
     "kalodata_cache",
@@ -237,10 +255,22 @@ def init_db(db_target: Any = None) -> None:
 
     if isinstance(db_target, Connection):
         db_target.execute(SCHEMA_SQL)
+        _migrate_legacy_statuses(db_target)
         return
 
     with db_session() as conn:
         conn.execute(SCHEMA_SQL)
+        _migrate_legacy_statuses(conn)
+
+
+def _migrate_legacy_statuses(conn: Connection) -> None:
+    """Migrasikan status lama (pending/posting/scheduled) ke skema status baru secara idempoten."""
+    conn.execute(
+        "UPDATE scheduled_posts SET status = 'uploaded_scheduled' "
+        "WHERE status = 'scheduled' AND executed_at IS NOT NULL"
+    )
+    conn.execute("UPDATE scheduled_posts SET status = 'scheduled' WHERE status = 'pending'")
+    conn.execute("UPDATE scheduled_posts SET status = 'uploading' WHERE status = 'posting'")
 
 
 def truncate_all() -> None:

@@ -372,6 +372,8 @@ def build_scene_args(
             "720p",
             "--duration",
             str(duration),
+            "--outputs",
+            "1",
             "--index",
             str(scene_no),
             "--folder",
@@ -394,6 +396,8 @@ def build_scene_args(
             "720p",
             "--duration",
             str(duration),
+            "--outputs",
+            "1",
             "--index",
             str(scene_no),
             "--folder",
@@ -535,11 +539,17 @@ def stage_hero_image(
     progress_cb: Callable[[str], None] | None = None,
 ) -> Path:
     """Tahap 1 (2-Stage): bersihkan & posisikan produk rapi di 9:16 via flow-image-to-image (nano-banana-2)."""
-    target_dir = config.VIDEOS_DIR / str(product_id) / f"v{version}"
+    product_dir = config.VIDEOS_DIR / str(product_id)
+    product_dir.mkdir(parents=True, exist_ok=True)
+    target_dir = product_dir / f"v{version}"
     target_dir.mkdir(parents=True, exist_ok=True)
     for ext in (".png", ".jpg", ".jpeg", ".webp"):
-        cached = target_dir / f"staged_hero{ext}"
+        cached = product_dir / f"staged_hero{ext}"
         if cached.exists() and cached.stat().st_size > 0:
+            return cached
+        legacy_cached = target_dir / f"staged_hero{ext}"
+        if legacy_cached.exists() and legacy_cached.stat().st_size > 0:
+            shutil.copy2(legacy_cached, cached)
             return cached
 
     subject = ""
@@ -552,14 +562,14 @@ def stage_hero_image(
         f"Isolate ONLY the physical product from the reference image ({subject or 'the product'}), "
         "preserving its exact shape, fabric/material texture, colors, print, and brand label on the product itself. "
         "Remove any store logo watermark in corners, promotional text, price badges, or collage frames. "
-        "Stage the product neatly and naturally in a clean 9:16 vertical commercial aesthetic "
-        f"({setting or 'minimalist bright modern room, soft natural daylight'}): "
+        "Stage the product neatly and naturally in a warm, lived-in luxury lifestyle 9:16 vertical aesthetic "
+        f"({setting or 'warm veined marble or natural oak tabletop inside a cozy upscale room with soft warm ambient lamp glow and natural daylight, shallow depth of field bokeh background'}): "
         "if it is clothing/shirt/outerwear, match the natural presentation of the reference photo cleanly "
-        "(if folded or flat-lay, spread it completely flat and smooth without messy wrinkles on a clean light wooden tabletop or neutral surface; "
-        "if already on a hanger, display it neatly on a minimalist wooden hanger; "
+        "(if folded or flat-lay, spread it completely flat and smooth without messy wrinkles on a clean light wooden tabletop or warm neutral linen surface; "
+        "if already on a hanger, display it neatly on a minimalist wooden hanger against a warm aesthetic bedroom backdrop; "
         "if worn by a person, frame cleanly neck-down without any head or face); "
-        "if it is a bottle/skincare/gadget, place it upright on a clean aesthetic surface. "
-        "Photorealistic 9:16 vertical product photography, no human faces."
+        "if it is a bottle/skincare/homeware/gadget, place it upright on a warm marble or wooden surface with subtle tasteful lifestyle depth in the blurred background. "
+        "Photorealistic 9:16 vertical editorial product photography, rich natural shadows, zero human faces."
     )
 
     msg = "Tahap 1/2: Menata ulang foto produk 9:16 yang bersih (nano-banana-2)..."
@@ -581,6 +591,8 @@ def stage_hero_image(
         "nano-banana-2",
         "--aspect-ratio",
         "9:16",
+        "--outputs",
+        "1",
         "--index",
         "99",
         "--folder",
@@ -611,7 +623,7 @@ def stage_hero_image(
             time.sleep(3)
 
         if found_img:
-            dest = target_dir / f"staged_hero{found_img.suffix.lower()}"
+            dest = product_dir / f"staged_hero{found_img.suffix.lower()}"
             shutil.copy2(found_img, dest)
             logger.info("Staging foto produk selesai: %s", dest.name)
             return dest
@@ -631,14 +643,43 @@ def build_single_clip_prompt(plan: dict[str, Any], duration_sec: int = 15) -> st
     style = s1_fp.get("style", "") if isinstance(s1_fp, dict) else ""
     dur = max(3, min(15, int(duration_sec or 15)))
 
+    # Ambil variasi aksi & kamera dari scene-scene di plan agar tiap versi video tidak kembar
+    action_beats: list[str] = []
+    for sc in scenes[:4]:
+        fp = sc.get("flow_prompt") if isinstance(sc, dict) else None
+        if not isinstance(fp, dict):
+            continue
+        act = str(fp.get("action") or "").strip()
+        cam = str(fp.get("camera") or "").strip()
+        beat = ", ".join(p for p in (act, cam) if p)
+        if beat and beat not in action_beats:
+            action_beats.append(beat)
+
+    if action_beats:
+        beats_text = " -> ".join(action_beats[:3])
+        motion_desc = (
+            "Camera & Motion: Smooth continuous single-take 9:16 vertical UGC-luxury video in three seamless phases "
+            f"inspired by: {beats_text}. "
+            "Include a graceful hands-only presenter gesture (one forearm in a neat knit or shirt sleeve entering gently from the side to present, point toward, or lightly touch the product without covering the front label). "
+            "Shallow depth of field with warm softly blurred interior background, steady fluid motion, no sudden cuts, no morphing of product details"
+        )
+    else:
+        motion_desc = (
+            "Camera & Motion: Smooth continuous single-take 9:16 vertical UGC-luxury video in three seamless phases — "
+            "start with a gentle push-in revealing the full product on a warm aesthetic surface, "
+            "continue with a graceful hands-only presenter gesture (one forearm in a neat sleeve entering from the side to present and highlight texture/details without blocking the label), "
+            "and finish with a slow cinematic pull-back under warm ambient light and soft background bokeh. "
+            "Steady fluid motion, no sudden cuts, no jerky jumps, no morphing of product details"
+        )
+
     parts = [
         "Preserve the exact physical product, colors, print, and label from the staged reference image unchanged.",
         subject or "Product showcase.",
-        f"Setting: {env}" if env else "",
-        f"Lighting: {lighting}" if lighting else "",
-        f"Style: {style}" if style else "",
-        "Camera & Motion: Smooth continuous single-take 9:16 vertical commercial video in three seamless phases — start with a slow gentle push-in revealing the full product, glide into a smooth macro pan highlighting fabric texture, stitching, and label details, and finish with a gentle pull-back while soft warm sunlight shadows drift naturally across the surface. Steady fluid motion, no sudden cuts, no jerky jumps, no morphing of product details",
-        f"100% faceless, no human faces visible, no external promo banners, no infographic text, cinematic 720p 9:16 vertical video, generate {dur}s video",
+        f"Setting: {env}" if env else "Setting: Warm lived-in upscale interior with marble or natural wood surface and soft bokeh background.",
+        f"Lighting: {lighting}" if lighting else "Lighting: Warm natural daylight blended with soft cozy interior lamp glow.",
+        f"Style: {style}" if style else "Style: Aesthetic UGC TikTok affiliate commercial, realistic textures, shallow depth of field.",
+        motion_desc,
+        f"100% faceless (only wrist/forearm hand gesture allowed, zero faces or heads visible), no external promo banners, no infographic text, cinematic 720p 9:16 vertical video, generate {dur}s video",
     ]
     return ". ".join(p.rstrip(". ") for p in parts if p)
 

@@ -134,7 +134,7 @@ def test_create_schedule_batch_creates_slots(test_db_path, tmp_path, monkeypatch
     assert res["tiktok_product_id"] == "1737767276926698984"
     posts = services.list_scheduled_posts(product_id=pid, db_path=test_db_path)
     assert len(posts) == 3
-    assert all(p["status"] == "pending" for p in posts)
+    assert all(p["status"] == "scheduled" for p in posts)
     assert [p["scheduled_time"] for p in posts] == [
         "2030-01-01 10:00",
         "2030-01-01 14:00",
@@ -410,11 +410,11 @@ def test_recover_stale_posting_and_update_scheduled_post(tmp_path, monkeypatch, 
     post_id = b["slots"][0]["id"]
 
     with db.db_session(test_db_path) as conn:
-        conn.execute("UPDATE scheduled_posts SET status = 'posting' WHERE id = ?", (post_id,))
+        conn.execute("UPDATE scheduled_posts SET status = 'uploading' WHERE id = ?", (post_id,))
 
     assert services.recover_stale_posting_schedules(db_path=test_db_path) == 1
     recovered = services.get_scheduled_post(post_id, db_path=test_db_path)
-    assert recovered["status"] == "pending"
+    assert recovered["status"] == "scheduled"
 
     v2_path = str(config.VIDEOS_DIR / str(pid) / "v2" / "final.mp4")
     updated = services.update_scheduled_post(
@@ -427,3 +427,156 @@ def test_recover_stale_posting_and_update_scheduled_post(tmp_path, monkeypatch, 
     assert updated["scheduled_time"] == "2030-01-02 19:30"
     assert updated["caption"] == "Caption baru hasil edit"
     assert updated["video_path"] == v2_path
+
+
+def test_auto_prepare_and_schedule_fills_shortage_and_continues_on_failure(tmp_path, monkeypatch, test_db_path):
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+
+    p1 = services.add_manual_product({"name": "Produk Punya 1 Video"}, [], db_path=test_db_path)
+    p2 = services.add_manual_product({"name": "Produk Gagal Render"}, [], db_path=test_db_path)
+
+    v1_dir = config.VIDEOS_DIR / str(p1) / "v1"
+    v1_dir.mkdir(parents=True, exist_ok=True)
+    (v1_dir / "final.mp4").write_bytes(b"v1")
+
+    gen_calls = []
+    render_calls = []
+
+    def fake_generate(pid, **kw):
+        gen_calls.append(pid)
+        return len(gen_calls) + 1
+
+    def fake_render(pid, version=None, **kw):
+        if pid == p2:
+            raise RuntimeError("Flow timeout")
+        render_calls.append((pid, version))
+        vdir = config.VIDEOS_DIR / str(pid) / f"v{version}"
+        vdir.mkdir(parents=True, exist_ok=True)
+        (vdir / "final.mp4").write_bytes(f"v{version}".encode())
+        return {"final_mp4": str(vdir / "final.mp4")}
+
+    monkeypatch.setattr(services, "generate_prompt", fake_generate)
+    monkeypatch.setattr(services, "render_flow", fake_render)
+
+    res = services.auto_prepare_and_schedule(
+        product_ids=[p1, p2],
+        slots_per_product=3,
+        start_time="2035-04-01 08:00",
+        interval_hours=4.0,
+        db_path=test_db_path,
+    )
+    assert res["total_products"] == 2
+    assert res["succeeded_products"] == 1
+    assert len(res["failed_products"]) == 1
+    assert res["failed_products"][0]["product_id"] == p2
+    # p1 sudah punya 1 video, minta 3 -> hanya generate & render 2 kekurangan
+    assert gen_calls.count(p1) == 2
+    assert len(render_calls) == 2
+    assert res["total_slots"] == 3
+
+    # Jalankan lagi untuk p1 (sudah punya 3 video) -> tidak perlu generate/render ulang
+    gen_calls.clear()
+    render_calls.clear()
+    res2 = services.auto_prepare_and_schedule(
+        product_ids=[p1],
+        slots_per_product=3,
+        start_time="2035-04-02 08:00",
+        interval_hours=4.0,
+        db_path=test_db_path,
+    )
+    assert res2["generated_prompts"] == 0
+    assert res2["rendered_videos"] == 0
+    assert res2["total_slots"] == 3
+
+
+def test_verify_published_posts_updates_posted_failed_and_retries(tmp_path, monkeypatch, test_db_path):
+    import db
+
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+    pid = services.add_manual_product({"name": "Produk Verifikasi"}, [], db_path=test_db_path)
+    vdir = config.VIDEOS_DIR / str(pid) / "v1"
+    vdir.mkdir(parents=True, exist_ok=True)
+    vfile = vdir / "final.mp4"
+    vfile.write_bytes(b"v1")
+
+    with db.db_session(test_db_path) as conn:
+        # 1. uploaded_scheduled lewat jam -> cocok di TikTok Studio -> jadi posted + metrics
+        c1 = conn.execute(
+            """
+            INSERT INTO scheduled_posts (product_id, batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status, created_at)
+            VALUES (?, 'b1', 1, '2020-01-01 10:00', 'Caption sukses tayang unik', ?, 'schedule', 'uploaded_scheduled', '2020-01-01T00:00:00')
+            """,
+            (pid, str(vfile)),
+        )
+        p_ok = int(c1.lastrowid)
+        # 2. uploaded_scheduled masa depan -> tidak dicek
+        c2 = conn.execute(
+            """
+            INSERT INTO scheduled_posts (product_id, batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status, created_at)
+            VALUES (?, 'b1', 2, '2099-01-01 10:00', 'Caption masa depan', ?, 'schedule', 'uploaded_scheduled', '2020-01-01T00:00:00')
+            """,
+            (pid, str(vfile)),
+        )
+        p_future = int(c2.lastrowid)
+        # 3. uploaded_scheduled lewat >60 menit dan hilang -> failed
+        c3 = conn.execute(
+            """
+            INSERT INTO scheduled_posts (product_id, batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status, created_at)
+            VALUES (?, 'b1', 3, '2020-01-01 12:00', 'Caption hilang entah kemana', ?, 'schedule', 'uploaded_scheduled', '2020-01-01T00:00:00')
+            """,
+            (pid, str(vfile)),
+        )
+        p_missing = int(c3.lastrowid)
+        # 4. failed dengan retry_count=0 -> dicoba ulang 1x jika sesi aktif
+        c4 = conn.execute(
+            """
+            INSERT INTO scheduled_posts (product_id, batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status, retry_count, created_at)
+            VALUES (?, 'b1', 4, '2099-01-02 12:00', 'Caption perlu retry', ?, 'schedule', 'failed', 0, '2020-01-01T00:00:00')
+            """,
+            (pid, str(vfile)),
+        )
+        p_retry = int(c4.lastrowid)
+
+    monkeypatch.setattr(
+        tiktok_uploader,
+        "fetch_tiktok_studio_posts",
+        lambda: [
+            {
+                "tiktok_video_id": "741234567890",
+                "caption": "Caption sukses tayang unik #affiliate",
+                "status": "posted",
+                "views": 1250,
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        tiktok_uploader,
+        "check_tiktok_login_status",
+        lambda: {"logged_in": True},
+    )
+    monkeypatch.setattr(
+        tiktok_uploader,
+        "upload_to_tiktok_studio",
+        lambda **kw: {"status": "uploaded_scheduled", "message": "Retry sukses", "ai_label_ok": True},
+    )
+
+    res = services.verify_published_posts(db_path=test_db_path)
+    assert res["verified_posted"] == 1
+    assert res["marked_failed"] == 1
+    assert res["retried"] == 1
+
+    ok_post = services.get_scheduled_post(p_ok, db_path=test_db_path)
+    assert ok_post["status"] == "posted"
+    assert ok_post["tiktok_video_id"] == "741234567890"
+    assert ok_post["posted_at"] is not None
+
+    assert services.get_scheduled_post(p_future, db_path=test_db_path)["status"] == "uploaded_scheduled"
+    assert services.get_scheduled_post(p_missing, db_path=test_db_path)["status"] == "failed"
+    retry_post = services.get_scheduled_post(p_retry, db_path=test_db_path)
+    assert retry_post["status"] == "uploaded_scheduled"
+    assert retry_post["ai_label_applied"] is True
+
+    with db.db_session(test_db_path) as conn:
+        metrics = conn.execute("SELECT views FROM post_metrics WHERE post_id = ?", (p_ok,)).fetchall()
+    assert len(metrics) == 1
+    assert metrics[0]["views"] == 1250

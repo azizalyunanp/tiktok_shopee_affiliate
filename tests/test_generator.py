@@ -387,3 +387,17 @@ def test_llm_provider_agy_success_and_not_logged_in(monkeypatch, sample_valid_pl
         st = generator.check_ai_model_health()
         assert st["ok"] is False
         assert "agy login" in st["error"]
+
+
+def test_storytelling_prompt_forbids_exact_price_mention(sample_valid_plan):
+    client = make_mock_client([json.dumps(sample_valid_plan)])
+    prod = {
+        "id": 1,
+        "name": "Parfum Elegan",
+        "price": 89000,
+        "sold": 1200,
+        "description": "Wangi tahan lama.",
+    }
+    generator.generate_video_plan(prod, ["01.jpg"], style="storytelling", duration=24, client=client)
+    sent_prompt = client.messages.create.call_args.kwargs["messages"][0]["content"]
+    assert "DILARANG menyebut nominal angka Rupiah/harga pasti" in sent_prompt

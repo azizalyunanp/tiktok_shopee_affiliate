@@ -1,28 +1,38 @@
 :root {
   color-scheme: dark;
-  --primary: #3ecf8e;
-  --primary-hover: #34b27b;
-  --primary-fg: #052e16;
-  --accent: #3ecf8e;
-  --accent-hover: #34b27b;
-  --accent-soft: rgba(62, 207, 142, 0.14);
-  --bg: #121212;
-  --surface: #171717;
-  --surface-muted: #1f1f1f;
-  --text: #ededed;
-  --text-muted: #a1a1aa;
+  --bg: #161616;
+  --surface: #1f1f1f;
+  --surface-muted: #262626;
   --border: #2e2e2e;
-  --border-strong: #3f3f46;
+  --border-input: #555555;
+  --border-strong: #555555;
+  --text: #ececec;
+  --text-muted: #a8a8a8;
+  --text-nav: #b4b4b4;
+
+  --accent: #3ecf8e;
+  --accent-hover: #7be3b5;
+  --accent-ink: #0b2418;
+  --accent-soft: #1d2f26;
+
+  --primary: #3ecf8e;
+  --primary-hover: #7be3b5;
+  --primary-fg: #0b2418;
+
   --success: #3ecf8e;
-  --success-soft: rgba(62, 207, 142, 0.14);
-  --warning: #fbbf24;
-  --warning-soft: rgba(251, 191, 36, 0.14);
-  --danger: #f87171;
-  --danger-soft: rgba(248, 113, 113, 0.14);
-  --info: #60a5fa;
-  --info-soft: rgba(96, 165, 250, 0.14);
-  --radius: 10px;
-  --radius-sm: 6px;
+  --success-soft: #1d2f26;
+  --warning: #ffc857;
+  --warning-bg: #2e2418;
+  --warning-border: #6b5120;
+  --warning-soft: #2e2418;
+  --danger: #ff8f8f;
+  --danger-soft: rgba(255, 143, 143, 0.14);
+  --info: #8ab8ff;
+  --info-soft: rgba(138, 184, 255, 0.14);
+
+  --radius-sm: 8px;
+  --radius-lg: 12px;
+  --radius: 12px;
 }
 
 ::selection {
@@ -37,7 +47,7 @@
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   background-color: var(--bg);
   color: var(--text);
   line-height: 1.5;
@@ -53,7 +63,7 @@ body {
 }
 
 .sidebar {
-  width: 224px;
+  width: 220px;
   flex-shrink: 0;
   background: var(--bg);
   border-right: 1px solid var(--border);
@@ -98,11 +108,12 @@ body {
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 8px 10px;
+  padding: 9px 10px;
+  min-height: 44px;
   border-radius: var(--radius-sm);
-  font-size: 0.84rem;
+  font-size: 0.875rem;
   font-weight: 500;
-  color: var(--text-muted);
+  color: var(--text-nav);
   text-decoration: none;
   transition: background-color 0.14s ease, color 0.14s ease;
 }
@@ -149,9 +160,109 @@ body {
 }
 
 .container {
-  max-width: 1120px;
+  max-width: 1180px;
   margin: 0 auto;
-  padding: 24px 28px;
+  padding: 32px;
+}
+
+.page-title {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.section-title {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.stat-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 18px 20px;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.stat-value {
+  font-size: 36px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.action-banner {
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+  color: var(--warning);
+  border-radius: var(--radius-lg);
+  padding: 16px 20px;
+  margin-bottom: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.btn-primary-lg {
+  min-height: 48px;
+  padding: 0 20px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--accent-ink);
+  border: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.btn-primary-lg:hover {
+  background: var(--accent-hover);
+}
+
+.btn-primary-lg:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (max-width: 820px) {
+  .app-shell {
+    flex-direction: column;
+  }
+  .sidebar {
+    width: 100%;
+    height: auto;
+    position: static;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+  .sidebar-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .container {
+    padding: 20px 16px;
+  }
 }
 
 h2 {

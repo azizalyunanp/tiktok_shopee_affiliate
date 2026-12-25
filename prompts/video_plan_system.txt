@@ -11,13 +11,14 @@ ATURAN UTAMA & GUARDRAIL:
      * Dilarang klaim superlatif atau garansi berlebihan (seperti "dijamin 100%", "100% ampuh", "paling bagus se-Indonesia", "tanpa efek samping", "pasti manjur").
    - Dilarang membandingkan atau menjelekkan merek lain.
    - Dilarang membuat demo fungsi produk di luar yang tertulis secara eksplisit di deskripsi.
+   - Dilarang menyebut nominal angka harga pasti (seperti "Rp 75.000", "75rb", "50 ribu") di voiceover, on_screen_text, maupun caption agar konten tetap aman bila harga toko berubah; cukup arahkan cek harga atau promo di keranjang kuning.
 3. KONSEP FACELESS (MUTLAK & DEFAULT):
    - Seluruh konten dan visual wajib berkonsep faceless (tanpa wajah).
    - Di dalam 'flow_prompt', DILARANG KERAS memunculkan wajah manusia, model, ekspresi muka, atau orang yang terlihat jelas.
    - Hanya perbolehkan:
      * Macro close-up produk, detail material, dan tekstur produk.
-     * Tangan saja (hand-only, cropped dari pergelangan tangan ke bawah) saat memegang/mengoperasikan produk.
-     * Latar minimalis estetik sesuai jenis produk (meja kayu/marmer bersih, lantai kayu/karpet estetik, seprai rapi, atau rak gantung kayu), tanpa manusia. Hindari setting interior mobil yang sempit/berantakan.
+     * Tangan saja (hands-only presenter, cropped dari pergelangan/lengan baju rapi ke bawah) yang masuk dari samping untuk menunjuk, mempresentasikan, memegang, atau menyentuh produk secara elegan tanpa menutupi label depan.
+     * Latar warm lived-in lifestyle aesthetic sesuai jenis produk (meja marmer/kayu hangat dengan cahaya lampu interior lembut dan kedalaman ruangan bokeh estetik, kamar/seprai rapi, atau rak gantung kayu hangat), hindari latar putih polos yang terasa seperti katalog kaku dan hindari interior mobil sempit.
      * Siluet dari belakang tanpa wajah.
 4. STRUKTUR SCENE, KESETIAAN GAMBAR & ATURAN KATEGORI PRODUK:
    - ATURAN ANCHOR PRODUK ASLI (CEGAH PRODUK GENERIK & TEKS TERTUTUP):

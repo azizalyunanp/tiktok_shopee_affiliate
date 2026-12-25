@@ -87,15 +87,61 @@ def test_reject_unauthorized_host(client):
 
 
 def test_index_page_empty_and_populated(client):
-    res = client.get("/")
+    res = client.get("/products")
     assert res.status_code == 200
     assert "Daftar Produk Affiliate" in res.text
 
     # Tambah produk lewat services
     prod_id = services.add_manual_product({"name": "Produk Web Test", "price": 50000}, [])
-    res2 = client.get("/")
+    res2 = client.get("/products")
     assert res2.status_code == 200
     assert "Produk Web Test" in res2.text
+
+
+def test_dashboard_metrics_and_action_banner(client, tmp_path, monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import config
+    import db
+
+    empty = client.get("/")
+    assert empty.status_code == 200
+    assert "Video hari ini" in empty.text
+    assert "Belum ada video dijadwalkan untuk hari ini" in empty.text
+
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+    pid = services.add_manual_product({"name": "Produk Dashboard"}, [])
+    vdir = config.VIDEOS_DIR / str(pid) / "v1"
+    vdir.mkdir(parents=True, exist_ok=True)
+    vfile = vdir / "final.mp4"
+    vfile.write_bytes(b"v1")
+
+    today_str = datetime.now(ZoneInfo("Asia/Jakarta")).strftime("%Y-%m-%d")
+    with db.db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO scheduled_posts (product_id, batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status, ai_label_applied, created_at)
+            VALUES (?, 'bd1', 1, ?, 'cap ok', ?, 'schedule', 'posted', FALSE, '2026-01-01T00:00:00')
+            """,
+            (pid, f"{today_str} 12:00", str(vfile)),
+        )
+        conn.execute(
+            """
+            INSERT INTO scheduled_posts (product_id, batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status, result_message, created_at)
+            VALUES (?, 'bd1', 2, ?, 'cap fail', ?, 'schedule', 'failed', 'Upload error', '2026-01-01T00:00:00')
+            """,
+            (pid, f"{today_str} 18:00", str(vfile)),
+        )
+
+    res = client.get("/")
+    assert res.status_code == 200
+    assert "Produk Dashboard" in res.text
+    assert "Perlu tindakan" in res.text
+    assert "Label konten AI belum aktif" in res.text
+    assert "Upload error" in res.text
+    assert "✓ Tayang" in res.text
+    assert "✕ Gagal" in res.text
+    assert "–" in res.text
 
 
 def test_add_manual_product_with_image(client):
@@ -353,8 +399,8 @@ def test_schedules_page_renders(client, monkeypatch, tmp_path):
     monkeypatch.setattr(tiktok_uploader, "SESSION_FILE", tmp_path / "nope.json")
     res = client.get("/schedules")
     assert res.status_code == 200
-    assert "Jadwal Post TikTok Studio" in res.text
-    assert "Belum login TikTok" in res.text
+    assert "Jadwal Post" in res.text
+    assert "Sesi TikTok terputus" in res.text
 
 
 def test_create_schedule_endpoint_requires_video(client):
@@ -475,7 +521,7 @@ def test_delete_product_endpoint(client, monkeypatch, tmp_path):
 
     res = client.post(f"/products/{prod_id}/delete", follow_redirects=False)
     assert res.status_code == 303
-    assert res.headers["location"] == "/"
+    assert res.headers["location"] == "/products"
     assert services.get_product(prod_id) is None
     assert not img_dir.exists()
 
@@ -671,7 +717,7 @@ def test_reschedule_and_bulk_delete_endpoints(client, tmp_path):
         c2 = conn.execute(
             """
             INSERT INTO scheduled_posts (product_id, batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status, created_at)
-            VALUES (?, 'b1', 2, '2030-01-01 12:00', 'cap2', ?, 'schedule', 'pending', '2026-12-01T00:00:00')
+            VALUES (?, 'b1', 2, '2030-01-01 12:00', 'cap2', ?, 'schedule', 'scheduled', '2026-12-01T00:00:00')
             """,
             (prod_id, str(vid)),
         )
@@ -684,7 +730,7 @@ def test_reschedule_and_bulk_delete_endpoints(client, tmp_path):
     assert res_re.status_code == 200
     assert "2030-01-02 15:30" in res_re.text
     updated = services.get_scheduled_post(p1)
-    assert updated["status"] == "pending"
+    assert updated["status"] == "scheduled"
     assert updated["scheduled_time"] == "2030-01-02 15:30"
 
     res_del = client.post(
@@ -785,7 +831,7 @@ def test_schedules_page_thumbnail_and_check_controls(client, tmp_path, monkeypat
         conn.execute(
             """
             INSERT INTO scheduled_posts (product_id, batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status, created_at)
-            VALUES (?, 'b_thumb', 1, '2030-01-01 10:00', 'cap', ?, 'schedule', 'pending', '2026-12-01T00:00:00')
+            VALUES (?, 'b_thumb', 1, '2030-01-01 10:00', 'cap', ?, 'schedule', 'scheduled', '2026-12-01T00:00:00')
             """,
             (prod_id, str(vid)),
         )
@@ -793,9 +839,7 @@ def test_schedules_page_thumbnail_and_check_controls(client, tmp_path, monkeypat
     res = client.get("/schedules")
     assert res.status_code == 200
     assert f"/images/{prod_id}/{fname}" in res.text
-    assert 'id="mass-select-all"' in res.text
-    assert "Batal Pilih Semua" in res.text
-    assert "Pilih Semua Siap" in res.text
+    assert 'name="post_ids"' in res.text
     assert "Reschedule Semua Gagal" not in res.text
 
 
@@ -866,10 +910,10 @@ def test_reschedule_all_failed_endpoint(client, tmp_path):
     p_f1 = services.get_scheduled_post(f1)
     p_f2 = services.get_scheduled_post(f2)
     p_s1 = services.get_scheduled_post(s1)
-    assert p_f1["status"] == "pending"
+    assert p_f1["status"] == "scheduled"
     assert p_f1["scheduled_time"] == "2030-02-01 10:00"
     assert p_f1["result_message"] is None
-    assert p_f2["status"] == "pending"
+    assert p_f2["status"] == "scheduled"
     assert p_f2["scheduled_time"] == "2030-02-01 10:45"
     assert p_f2["result_message"] is None
     assert p_s1["status"] == "scheduled"
@@ -931,7 +975,7 @@ def test_rolling_schedule_endpoint_interleaves_products(client, monkeypatch, tmp
 
 
 def test_add_product_dialog_present_on_home_and_new_route(client):
-    home = client.get("/")
+    home = client.get("/products")
     assert home.status_code == 200
     assert 'id="add-product-dialog"' in home.text
     assert "openAddProductDialog()" in home.text
@@ -1000,7 +1044,7 @@ def test_schedule_inline_update_and_recover_stale(client, tmp_path, monkeypatch)
     post_id = b["slots"][0]["id"]
 
     with db.db_session() as conn:
-        conn.execute("UPDATE scheduled_posts SET status = 'posting' WHERE id = ?", (post_id,))
+        conn.execute("UPDATE scheduled_posts SET status = 'uploading' WHERE id = ?", (post_id,))
 
     rec = client.post("/schedules/recover-stale", follow_redirects=False)
     assert rec.status_code == 303
@@ -1032,3 +1076,198 @@ def test_ai_health_page_shows_agy_config(client, monkeypatch):
     assert "gemini-4-hydrogen" in res.text
     assert "effort: medium" in res.text
     assert "CLAUDE_MODEL" not in res.text
+
+
+def test_schedules_auto_pipeline_endpoint_and_status(client, monkeypatch):
+    import jobs
+    import services
+
+    pid = services.add_manual_product({"name": "Produk Pipeline"}, [])
+    submitted = {}
+
+    def fake_submit(kind, fn, payload):
+        submitted["kind"] = kind
+        submitted["fn"] = fn
+        submitted["payload"] = payload
+        return 88
+
+    monkeypatch.setattr(jobs, "submit", fake_submit)
+    res = client.post(
+        "/schedules/auto-pipeline",
+        data={
+            "product_ids": [str(pid)],
+            "slots_per_product": "3",
+            "pipeline_style": "santai",
+            "pipeline_duration": "24",
+            "pipeline_voiceover": "1",
+            "pipeline_flow_model": "omni-flash",
+            "pipeline_schedule_mode": "rolling",
+        },
+    )
+    assert res.status_code == 200
+    assert submitted["kind"] == "auto-schedule-pipeline"
+    assert submitted["fn"] is services.auto_prepare_and_schedule
+    assert submitted["payload"]["slots_per_product"] == 3
+    assert "/schedules/pipeline-status/88" in res.text
+
+    monkeypatch.setattr(
+        jobs,
+        "get",
+        lambda jid: {
+            "id": jid,
+            "status": "done",
+            "result": {
+                "total_products": 1,
+                "succeeded_products": 1,
+                "failed_products": [],
+                "generated_prompts": 2,
+                "rendered_videos": 2,
+                "total_slots": 3,
+            },
+        },
+    )
+    st = client.get("/schedules/pipeline-status/88")
+    assert st.status_code == 200
+    assert "1/1 produk" in st.text
+    assert "2 prompt baru" in st.text
+    assert st.headers.get("hx-refresh") == "true"
+
+
+def test_schedules_redesign_auto_recommend_and_conflict_check(client, tmp_path, monkeypatch):
+    from datetime import datetime
+    import config
+
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+    p_a = services.add_manual_product({"name": "Produk Alpha"}, [])
+    p_b = services.add_manual_product({"name": "Produk Beta"}, [])
+    p_empty = services.add_manual_product({"name": "Produk Tanpa Video"}, [])
+
+    for pid in (p_a, p_b):
+        vdir = config.VIDEOS_DIR / str(pid) / "v1"
+        vdir.mkdir(parents=True, exist_ok=True)
+        (vdir / "final.mp4").write_bytes(b"video")
+
+    # 1. GET /schedules: auto-centang video siap, produk tanpa video masuk kotak Buat video otomatis
+    page = client.get("/schedules")
+    assert page.status_code == 200
+    assert "1. Pilih video" in page.text
+    assert "2. Cek jam" in page.text
+    assert "1 produk belum punya video" in page.text
+    assert "Buat video otomatis" in page.text
+    assert "3. Jadwalkan (2 video)" in page.text
+
+    # 2. Aturan rekomendasi: selang-seling, buang jam lewat, jeda 60 menit
+    now_fixed = datetime(2030, 5, 1, 13, 0)
+    recs = services.build_schedule_recommendations(
+        selected_videos=[
+            {"product_id": p_a, "product_name": "Produk Alpha", "version": 1, "video_path": str(config.VIDEOS_DIR / str(p_a) / "v1" / "final.mp4")},
+            {"product_id": p_b, "product_name": "Produk Beta", "version": 1, "video_path": str(config.VIDEOS_DIR / str(p_b) / "v1" / "final.mp4")},
+        ],
+        spread_days=1,
+        min_gap_minutes=60,
+        now_wib=now_fixed,
+    )
+    assert len(recs) == 2
+    assert recs[0]["time"] == "18:00"  # 12:00 sudah lewat
+    assert recs[1]["time"] == "19:30"
+
+    # 3. Validasi bentrok manual lewat POST /schedules/recommend-slots
+    conflict_res = client.post(
+        "/schedules/recommend-slots",
+        data={
+            "recalc_mode": "validate",
+            "min_gap_minutes": "60",
+            "video_keys": [f"{p_a}:1", f"{p_b}:1"],
+            "slot_key": [f"{p_a}:1", f"{p_b}:1"],
+            "slot_date": ["2030-05-02", "2030-05-02"],
+            "slot_time": ["18:00", "18:30"],  # jeda hanya 30 menit -> bentrok!
+        },
+    )
+    assert conflict_res.status_code == 200
+    assert "Jeda &lt; 60 menit" in conflict_res.text
+    assert "disabled" in conflict_res.text
+
+    # 4. Simpan slot valid lewat POST /schedules/create-from-slots
+    save_res = client.post(
+        "/schedules/create-from-slots",
+        data={
+            "min_gap_minutes": "60",
+            "post_mode": "schedule",
+            "slot_key": [f"{p_a}:1", f"{p_b}:1"],
+            "slot_date": ["2030-05-02", "2030-05-02"],
+            "slot_time": ["18:00", "19:30"],
+        },
+        follow_redirects=False,
+    )
+    assert save_res.status_code == 303
+    assert save_res.headers["location"] == "/schedules?created=2"
+
+
+def test_phase4_sync_views_chart_and_phase5_data_driven_recommendations(client, tmp_path, monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import config
+    import db
+    import tiktok_uploader
+
+    monkeypatch.setattr(config, "VIDEOS_DIR", tmp_path / "videos")
+    pid = services.add_manual_product({"name": "Produk Data"}, [])
+    vdir = config.VIDEOS_DIR / str(pid) / "v1"
+    vdir.mkdir(parents=True, exist_ok=True)
+    vfile = vdir / "final.mp4"
+    vfile.write_bytes(b"v1")
+
+    today_str = datetime.now(ZoneInfo("Asia/Jakarta")).strftime("%Y-%m-%d")
+    with db.db_session() as conn:
+        c1 = conn.execute(
+            """
+            INSERT INTO scheduled_posts (product_id, batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status, created_at)
+            VALUES (?, 'bsync', 1, ?, 'Caption sinkron views', ?, 'schedule', 'posted', '2026-01-01T00:00:00')
+            """,
+            (pid, f"{today_str} 18:00", str(vfile)),
+        )
+        p_sync = int(c1.lastrowid)
+
+    monkeypatch.setattr(
+        tiktok_uploader,
+        "fetch_tiktok_studio_posts",
+        lambda limit=50: [
+            {"tiktok_video_id": "999111", "caption": "Caption sinkron views", "status": "posted", "views": 2400}
+        ],
+    )
+    sync_res = services.sync_tiktok_views()
+    assert sync_res["synced"] == 1
+
+    dash = client.get("/")
+    assert dash.status_code == 200
+    assert "Views 7 hari terakhir" in dash.text
+    assert "2,400" in dash.text
+
+    # Phase 5: >= 20 video posted dengan views mengurutkan jam berdasarkan median views
+    with db.db_session() as conn:
+        for i in range(10):
+            c_hi = conn.execute(
+                """
+                INSERT INTO scheduled_posts (product_id, batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status, created_at)
+                VALUES (?, 'bp5', ?, '2026-01-01 21:00', ?, ?, 'schedule', 'posted', '2026-01-01T00:00:00')
+                """,
+                (pid, i + 1, f"hi {i}", str(vfile)),
+            )
+            conn.execute("INSERT INTO post_metrics (post_id, views, fetched_at) VALUES (?, ?, '2026-01-02')", (int(c_hi.lastrowid), 5000 + i * 10))
+
+            c_lo = conn.execute(
+                """
+                INSERT INTO scheduled_posts (product_id, batch_id, slot_no, scheduled_time, caption, video_path, post_mode, status, created_at)
+                VALUES (?, 'bp5', ?, '2026-01-01 12:00', ?, ?, 'schedule', 'posted', '2026-01-01T00:00:00')
+                """,
+                (pid, i + 11, f"lo {i}", str(vfile)),
+            )
+            conn.execute("INSERT INTO post_metrics (post_id, views, fetched_at) VALUES (?, ?, '2026-01-02')", (int(c_lo.lastrowid), 300 + i * 5))
+
+    recs = services.build_schedule_recommendations(
+        selected_videos=[{"product_id": pid, "product_name": "Produk Data", "version": 1, "video_path": str(vfile)}],
+        spread_days=1,
+        now_wib=datetime(2030, 6, 1, 8, 0),
+    )
+    assert recs[0]["time"] == "21:00"
+    assert "Median" in recs[0]["reason"]

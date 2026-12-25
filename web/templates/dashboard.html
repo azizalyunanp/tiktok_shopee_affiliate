@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% block title %}Dashboard - Affiliate Studio{% endblock %}
+
+{% block content %}
+<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap; margin-bottom:20px;">
+  <div>
+    <h1 class="page-title">{{ summary.today_label }}</h1>
+    <div style="display:flex; align-items:center; gap:10px; margin-top:6px; flex-wrap:wrap;">
+      <span style="font-size:13px; color:{% if summary.sync_failed %}var(--danger){% else %}var(--text-muted){% endif %};">
+        {% if summary.sync_failed %}
+          ⚠ Sinkron terakhir gagal ({{ summary.last_sync_at or 'baru saja' }})
+        {% elif summary.last_sync_at %}
+          Sinkron terakhir: {{ summary.last_sync_at }}
+        {% else %}
+          Belum pernah sinkron dengan TikTok Studio
+        {% endif %}
+      </span>
+      <button type="button"
+              class="btn btn-secondary btn-sm"
+              hx-post="/schedules/verify"
+              hx-target="#dash-sync-status"
+              hx-swap="innerHTML">
+        ↻ {% if summary.sync_failed %}Coba Lagi{% else %}Sinkron Sekarang{% endif %}
+      </button>
+      <span id="dash-sync-status"></span>
+    </div>
+  </div>
+  <a href="/schedules" class="btn-primary-lg">+ Jadwalkan video</a>
+</div>
+
+<div class="stat-grid">
+  <div class="stat-card">
+    <div class="stat-label">Video hari ini</div>
+    <div class="stat-value">{{ summary.today_total }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Berhasil tayang</div>
+    <div class="stat-value" style="color:var(--accent);">{{ summary.today_posted }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Gagal</div>
+    <div class="stat-value" style="color:{% if summary.today_failed > 0 %}var(--danger){% else %}var(--text){% endif %};">{{ summary.today_failed }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Views video hari ini</div>
+    <div class="stat-value">{% if summary.today_views is none %}–{% else %}{{ "{:,}".format(summary.today_views) }}{% endif %}</div>
+  </div>
+</div>
+
+{% if summary.issues %}
+<div class="action-banner" role="alert">
+  <div>
+    <div style="font-weight:700; font-size:15px; margin-bottom:4px;">⚠ Perlu tindakan ({{ summary.issues | length }})</div>
+    <ul style="margin:0; padding-left:18px; font-size:13px; color:var(--text);">
+      {% for issue in summary.issues[:5] %}
+        <li>
+          <strong>{{ issue.product_name }}</strong> — {{ issue.detail }}
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+  <a href="/schedules?status=failed" class="btn btn-warning btn-sm" style="min-height:44px; display:inline-flex; align-items:center;">
+    Jadwalkan ulang
+  </a>
+</div>
+{% endif %}
+
+<section class="card" style="padding:20px; border-radius:var(--radius-lg); margin-bottom:20px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+    <h2 class="section-title" style="margin:0;">Views 7 hari terakhir</h2>
+    <span style="font-size:12px; color:var(--text-muted);">Menurut tanggal tayang</span>
+  </div>
+  <div style="display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:10px; align-items:end; height:140px; padding-top:16px;">
+    {% for day in summary.chart_days %}
+      <div style="display:flex; flex-direction:column; align-items:center; height:100%; justify-content:flex-end; gap:6px;">
+        <span style="font-size:11px; color:{% if day.is_today %}var(--accent){% else %}var(--text-muted){% endif %}; font-weight:{% if day.is_today %}700{% else %}400{% endif %};">
+          {% if day.views is none %}–{% else %}{{ "{:,}".format(day.views) }}{% endif %}
+        </span>
+        <div style="width:100%; max-width:44px; height:84px; display:flex; align-items:flex-end; justify-content:center;">
+          <div style="width:100%; height:{{ [day.bar_pct, 6 if day.views else 2] | max }}%; border-radius:6px 6px 2px 2px; background:{% if day.is_today %}var(--accent){% elif day.views %}var(--info){% else %}var(--border){% endif %};"
+               title="{{ day.date }}: {{ day.views if day.views is not none else 'belum sinkron' }}"></div>
+        </div>
+        <span style="font-size:12px; color:{% if day.is_today %}var(--text){% else %}var(--text-muted){% endif %}; font-weight:{% if day.is_today %}700{% else %}400{% endif %};">
+          {{ day.label }}
+        </span>
+      </div>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="card" style="padding:20px; border-radius:var(--radius-lg);">
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+    <h2 class="section-title" style="margin:0;">Postingan hari ini</h2>
+    <a href="/schedules" style="font-size:13px; color:var(--accent); text-decoration:none;">Kelola semua jadwal →</a>
+  </div>
+
+  {% if summary.today_posts %}
+  <div style="overflow-x:auto;">
+    <table style="width:100%; border-collapse:collapse;">
+      <thead>
+        <tr style="border-bottom:1px solid var(--border); text-align:left; font-size:13px; color:var(--text-muted);">
+          <th style="padding:10px 8px;">Jam</th>
+          <th style="padding:10px 8px;">Produk</th>
+          <th style="padding:10px 8px;">Status</th>
+          <th style="padding:10px 8px; text-align:right;">Views</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in summary.today_posts %}
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:12px 8px; white-space:nowrap; font-weight:600;">{{ p.time_hhmm }} WIB</td>
+          <td style="padding:12px 8px;">
+            <a href="/products/{{ p.product_id }}" style="color:var(--text); text-decoration:none; font-weight:500;">{{ p.product_name }}</a>
+            {% if p.ai_label_applied is sameas false %}
+              <span class="badge" style="margin-left:6px; background:var(--warning-bg); color:var(--warning); border:1px solid var(--warning-border);">⚠ Label AI off</span>
+            {% endif %}
+          </td>
+          <td style="padding:12px 8px;">
+            {% if p.status == 'scheduled' %}<span class="badge" style="color:var(--info); background:var(--info-soft);">Antre</span>
+            {% elif p.status == 'uploading' %}<span class="badge" style="color:var(--warning); background:var(--warning-bg);">Mengunggah</span>
+            {% elif p.status == 'uploaded_scheduled' %}<span class="badge" style="color:var(--info); background:var(--info-soft);">◷ Terjadwal</span>
+            {% elif p.status == 'posted' %}<span class="badge" style="color:var(--accent); background:var(--accent-soft);">✓ Tayang</span>
+            {% elif p.status == 'failed' %}<span class="badge" style="color:var(--danger); background:var(--danger-soft);">✕ Gagal</span>
+            {% else %}<span class="badge">{{ p.status }}</span>{% endif %}
+          </td>
+          <td style="padding:12px 8px; text-align:right; color:var(--text-muted);">
+            {% if p.views is none %}–{% else %}{{ "{:,}".format(p.views) }}{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div style="padding:28px 16px; text-align:center; color:var(--text-muted);">
+    <p style="margin-bottom:12px;">Belum ada video dijadwalkan untuk hari ini.</p>
+    <a href="/schedules" class="btn btn-secondary">+ Jadwalkan video sekarang</a>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

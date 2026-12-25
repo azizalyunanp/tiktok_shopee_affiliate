@@ -31,14 +31,13 @@
         {% for p in mass_products %}
           {% set rec = ai_recommendations.get(p.id) if ai_recommendations else None %}
           {% set is_checked = p.ready and (selected_ids is defined and p.id in selected_ids or (selected_ids is not defined and loop.index <= 5)) %}
-          <tr style="border-bottom:1px solid var(--border); {% if not p.ready %}opacity:0.6;{% endif %}">
+          <tr style="border-bottom:1px solid var(--border); {% if not p.ready %}opacity:0.85;{% endif %}">
             <td style="padding:8px 6px;">
               <input type="checkbox"
                      class="mass-prod-cb"
                      name="product_ids"
                      value="{{ p.id }}"
-                     {% if is_checked %}checked{% endif %}
-                     {% if not p.ready %}disabled{% endif %}>
+                     {% if is_checked %}checked{% endif %}>
             </td>
             <td style="padding:8px 6px;">
               <div style="display:flex; align-items:center; gap:8px;">
@@ -55,7 +54,7 @@
                     {% if p.ready %}
                       <span class="badge" style="background:var(--success-soft); color:var(--success); border-color:rgba(62,207,142,0.35); font-size:0.72rem;">✓ {{ p.video_count }} video siap</span>
                     {% else %}
-                      <span class="badge" style="background:#fef3c7; color:#92400e; font-size:0.7rem;">⚠ {{ p.reason }}</span>
+                      <span class="badge" style="background:#fef3c7; color:#92400e; font-size:0.7rem;">⚠ Belum ada final.mp4 (bisa Auto-Pipeline)</span>
                     {% endif %}
                   </div>
                 </div>

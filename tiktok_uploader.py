@@ -846,8 +846,8 @@ def upload_to_tiktok_studio(
                 _pick_when_to_post(page, "post")
 
             submit_labels = {
-                "schedule": ('button:has-text("Jadwal"), button:has-text("Schedule")', "scheduled", "Video dijadwalkan di TikTok Studio."),
-                "post": ('button:has-text("Posting"), button:text-is("Post")', "posted", "Video diposting ke TikTok."),
+                "schedule": ('button:has-text("Jadwal"), button:has-text("Schedule")', "uploaded_scheduled", "Video dijadwalkan di TikTok Studio."),
+                "post": ('button:has-text("Posting"), button:text-is("Post")', "uploaded_scheduled", "Video dikirim ke TikTok Studio, menunggu verifikasi tayang."),
                 "draft": ('button:has-text("Simpan draf"), button:has-text("Save draft")', "draft", "Video disimpan sebagai draf TikTok."),
             }
             selector, res_status, res_msg = submit_labels[effective_mode]
@@ -931,6 +931,132 @@ def upload_to_tiktok_studio(
             except Exception:
                 pass
             raise UploadError(f"Gagal memproses upload TikTok Studio: {e}") from e
+        finally:
+            if cdp_url:
+                try:
+                    page.close()
+                except Exception:
+                    pass
+            else:
+                browser.close()
+
+
+def _parse_views_count(raw: str | None) -> int | None:
+    """Ubah teks views TikTok (mis. '1.2K', '3,4M', '520') menjadi integer."""
+    if not raw:
+        return None
+    txt = str(raw).strip().upper().replace(",", "")
+    if not txt or txt in ("-", "–", "—", "N/A"):
+        return None
+    mult = 1
+    if txt.endswith("K"):
+        mult = 1_000
+        txt = txt[:-1]
+    elif txt.endswith("M"):
+        mult = 1_000_000
+        txt = txt[:-1]
+    elif txt.endswith("B"):
+        mult = 1_000_000_000
+        txt = txt[:-1]
+    try:
+        return int(float(txt) * mult)
+    except ValueError:
+        return None
+
+
+def fetch_tiktok_studio_posts(
+    session_path: Path | str | None = None,
+    limit: int = 30,
+) -> list[dict[str, Any]]:
+    """
+    Baca daftar video di halaman Content TikTok Studio untuk verifikasi status tayang & views.
+    """
+    from playwright.sync_api import sync_playwright
+
+    cdp_url = getattr(config, "TIKTOK_CHROME_CDP_URL", "").strip()
+    target_session = Path(session_path) if session_path else SESSION_FILE
+    if not (cdp_url and session_path is None):
+        status = check_tiktok_login_status(target_session)
+        if not status.get("logged_in"):
+            raise UploadError(f"Sesi TikTok belum siap: {status.get('message')}")
+
+    with sync_playwright() as p:
+        if cdp_url and session_path is None:
+            browser = p.chromium.connect_over_cdp(cdp_url)
+            context = browser.contexts[0] if browser.contexts else browser.new_context()
+            page = context.new_page()
+        else:
+            browser, context = _new_context(p, storage_state=target_session)
+            page = context.new_page()
+
+        try:
+            page.goto(
+                "https://www.tiktok.com/tiktokstudio/content",
+                wait_until="domcontentloaded",
+                timeout=45000,
+            )
+            page.wait_for_timeout(4000)
+            if "login" in page.url.lower():
+                raise UploadError("Sesi TikTok terputus. Silakan login ulang.")
+
+            _dismiss_onboarding(page)
+
+            items: list[dict[str, Any]] = page.evaluate(
+                """(maxItems) => {
+                    const rows = Array.from(
+                        document.querySelectorAll('table tbody tr, [data-e2e="post-item"], [class*="post-row"], [class*="PostRow"]')
+                    ).slice(0, maxItems);
+                    return rows.map((row) => {
+                        const text = (row.innerText || '').trim();
+                        const link = row.querySelector('a[href*="/video/"]');
+                        let videoId = null;
+                        if (link && link.getAttribute('href')) {
+                            const m = link.getAttribute('href').match(/\\/video\\/(\\d+)/);
+                            if (m) videoId = m[1];
+                        }
+                        const captionEl = row.querySelector('[class*="title"], [class*="caption"], [class*="desc"], a[href*="/video/"]');
+                        const caption = captionEl ? (captionEl.innerText || '').trim() : text.split('\\n')[0] || '';
+                        const lower = text.toLowerCase();
+                        const isScheduled = lower.includes('scheduled') || lower.includes('terjadwal');
+                        const isDraft = lower.includes('draft') || lower.includes('draf');
+                        const viewsEl = row.querySelector('[data-e2e*="view"], [class*="view"]');
+                        let viewsRaw = viewsEl ? (viewsEl.innerText || '').trim() : '';
+                        if (!viewsRaw) {
+                            const cells = Array.from(row.querySelectorAll('td'));
+                            for (const c of cells) {
+                                const ct = (c.innerText || '').trim();
+                                if (/^\\d+(?:[.,]\\d+)?[KMB]?$/i.test(ct)) {
+                                    viewsRaw = ct;
+                                    break;
+                                }
+                            }
+                        }
+                        return {
+                            tiktok_video_id: videoId,
+                            caption: caption,
+                            status: isDraft ? 'draft' : (isScheduled ? 'scheduled' : 'posted'),
+                            views_raw: viewsRaw,
+                        };
+                    });
+                }""",
+                limit,
+            )
+
+            results: list[dict[str, Any]] = []
+            for it in items or []:
+                results.append(
+                    {
+                        "tiktok_video_id": it.get("tiktok_video_id"),
+                        "caption": (it.get("caption") or "").strip(),
+                        "status": it.get("status") or "posted",
+                        "views": _parse_views_count(it.get("views_raw")),
+                    }
+                )
+            return results
+        except UploadError:
+            raise
+        except Exception as e:
+            raise UploadError(f"Gagal membaca daftar konten TikTok Studio: {e}") from e
         finally:
             if cdp_url:
                 try:

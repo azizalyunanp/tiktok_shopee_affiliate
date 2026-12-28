@@ -1054,7 +1054,7 @@ async def schedules_auto_pipeline(request: Request) -> HTMLResponse:
     slots_per_product = int(form.get("slots_per_product") or 2)
     auto_match_videos = str(form.get("auto_match_videos") or "").strip().lower() in ("1", "true", "on", "yes")
     style = str(form.get("pipeline_style") or "storytelling").strip() or "storytelling"
-    duration = int(form.get("pipeline_duration") or 24)
+    duration = int(form.get("pipeline_duration") or 15)
     has_voiceover = str(form.get("pipeline_voiceover") or "").strip().lower() in ("1", "true", "on", "yes")
     flow_model = str(form.get("pipeline_flow_model") or "omni-flash").strip() or "omni-flash"
     schedule_mode = str(form.get("pipeline_schedule_mode") or "rolling").strip()

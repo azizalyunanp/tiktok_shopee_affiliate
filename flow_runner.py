@@ -327,6 +327,7 @@ def build_scene_args(
     model: str = "omni-flash",
     chained_image_path: Path | None = None,
     hero_image_path: Path | None = None,
+    hero_asset_name: str | None = None,
 ) -> list[str]:
     """Bangun argumen baris perintah flow-auto generate create untuk satu scene."""
     scene_no = scene.get("scene_no", 1)
@@ -349,13 +350,19 @@ def build_scene_args(
         # Gunakan flow-ingredients-to-video alih-alih flow-frame-to-video
         # agar tidak gagal mencari slot start/end frame pada antarmuka Flow model terbaru
         mode = "flow-ingredients-to-video"
-        image_args = ["--image", str(ref_img_path)]
-        if (
-            chained_image_path is not None
-            and hero_image_path is not None
-            and hero_image_path != chained_image_path
-        ):
-            image_args.append(str(hero_image_path))
+        if hero_asset_name and (chained_image_path is None or chained_image_path == hero_image_path):
+            image_args = ["--asset", hero_asset_name]
+        else:
+            image_args = ["--image", str(ref_img_path)]
+            if (
+                chained_image_path is not None
+                and hero_image_path is not None
+                and hero_image_path != chained_image_path
+            ):
+                if hero_asset_name:
+                    image_args.extend(["--asset", hero_asset_name])
+                else:
+                    image_args.append(str(hero_image_path))
         cmd = [
             "flow-auto",
             "generate",
@@ -529,6 +536,51 @@ def burn_timed_texts(
             tf.unlink(missing_ok=True)
 
 
+def _get_cached_staged_asset(product_id: int) -> str | None:
+    """Baca Flow label asset dari staging hero yang sudah pernah di-generate di project."""
+    asset_file = config.VIDEOS_DIR / str(product_id) / "staged_hero_asset.txt"
+    if not asset_file.exists():
+        return None
+    label = asset_file.read_text(encoding="utf-8").strip()
+    return label or None
+
+
+def _lookup_flow_asset_label(job_id: str | None = None, file_path: Path | None = None) -> str | None:
+    """Ambil Flow label asset dari `flow-auto generate list --json`."""
+    try:
+        proc = subprocess.run(
+            ["flow-auto", "generate", "list", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if proc.returncode != 0 or not proc.stdout:
+            return None
+        raw = proc.stdout
+        idx = raw.find("[")
+        if idx < 0:
+            return None
+        items = json.loads(raw[idx:])
+        target_name = file_path.name if file_path else None
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            if job_id and it.get("id") != job_id:
+                continue
+            files = it.get("files") or []
+            for f in files:
+                if not isinstance(f, dict):
+                    continue
+                lbl = str(f.get("label") or "").strip()
+                if not lbl:
+                    continue
+                if job_id or (target_name and str(f.get("path") or "").endswith(target_name)):
+                    return lbl
+    except Exception as e:
+        logger.debug("Gagal membaca Flow label asset: %s", e)
+    return None
+
+
 def stage_hero_image(
     hero_path: Path,
     product_id: int,
@@ -625,7 +677,17 @@ def stage_hero_image(
         if found_img:
             dest = product_dir / f"staged_hero{found_img.suffix.lower()}"
             shutil.copy2(found_img, dest)
-            logger.info("Staging foto produk selesai: %s", dest.name)
+            job_id = None
+            for token in (proc.stdout or "").split():
+                if len(token) == 36 and token.count("-") == 4:
+                    job_id = token
+                    break
+            label = _lookup_flow_asset_label(job_id=job_id, file_path=found_img)
+            if label:
+                (product_dir / "staged_hero_asset.txt").write_text(label, encoding="utf-8")
+                logger.info("Staging foto produk selesai: %s (asset Flow: %s)", dest.name, label)
+            else:
+                logger.info("Staging foto produk selesai: %s", dest.name)
             return dest
         logger.warning("Timeout staging foto produk, lanjut pakai foto asli.")
     except Exception as e:
@@ -1215,13 +1277,15 @@ def render_video_plan_flow(
             progress_cb(msg)
 
         # 1. Bangun argumen untuk scene ini (Scene 2-N selalu gabung last_frame sebelumnya + foto hero utama)
+        hero_asset = _get_cached_staged_asset(product_id) if hero_image_path and hero_image_path.name.startswith("staged_hero") else None
         args = build_scene_args(
             scene=sc,
             product_id=product_id,
             folder_name=folder_name,
             model=model,
             chained_image_path=chain_img,
-            hero_image_path=hero_image_path if idx > 1 else None,
+            hero_image_path=hero_image_path if (idx > 1 or use_single_clip) else None,
+            hero_asset_name=hero_asset,
         )
 
         # 2. Submit job scene

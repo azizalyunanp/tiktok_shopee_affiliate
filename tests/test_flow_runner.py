@@ -435,7 +435,7 @@ def test_render_video_plan_flow_resumes_existing_scenes(tmp_path, monkeypatch):
 
     built_scenes = []
 
-    def fake_build_args(scene, product_id, folder_name, model="omni-flash", chained_image_path=None, hero_image_path=None):
+    def fake_build_args(scene, product_id, folder_name, model="omni-flash", chained_image_path=None, hero_image_path=None, hero_asset_name=None):
         built_scenes.append((
             scene["scene_no"],
             chained_image_path.name if chained_image_path else None,
@@ -755,9 +755,10 @@ def test_stage_hero_image_outputs_1_and_product_level_cache(tmp_path, monkeypatc
         hero, product_id=10, version=2, scene1_prompt={}, folder_name="f", downloads_dir=dl_dir
     )
 
-    assert len(run_cmds) == 1
-    assert "--outputs" in run_cmds[0]
-    assert run_cmds[0][run_cmds[0].index("--outputs") + 1] == "1"
+    create_cmds = [c for c in run_cmds if "create" in c]
+    assert len(create_cmds) == 1
+    assert "--outputs" in create_cmds[0]
+    assert create_cmds[0][create_cmds[0].index("--outputs") + 1] == "1"
     assert p1 == p2
     assert p1 == config.VIDEOS_DIR / "10" / "staged_hero.png"
 
@@ -782,3 +783,20 @@ def test_build_single_clip_prompt_uses_plan_beats_and_hands_only():
     assert "Hand gestures toward gold floral jar" in p1
     assert "Close-up lid crystal knob" in p2
     assert p1 != p2
+
+
+def test_build_scene_args_reuses_flow_asset_instead_of_reuploading(tmp_path):
+    staged = tmp_path / "staged_hero.jpg"
+    staged.write_bytes(b"img")
+    args = flow_runner.build_scene_args(
+        scene={"scene_no": 1, "duration_sec": 15, "visual_type": "product_photo", "flow_prompt": "Test prompt"},
+        product_id=8,
+        folder_name="bot_affiliate_p8_v1",
+        model="omni-flash",
+        chained_image_path=staged,
+        hero_image_path=staged,
+        hero_asset_name="Food storage jars on tray",
+    )
+    assert "--asset" in args
+    assert args[args.index("--asset") + 1] == "Food storage jars on tray"
+    assert "--image" not in args
